@@ -1,5 +1,8 @@
+import { createBarrierGolf } from "./barrier/view";
 import { createGlitchArena } from "./glitch/view";
 import { LabWorkerClient } from "./worker/protocol";
+
+type ActiveLab = "glitch" | "barrier";
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -31,11 +34,9 @@ if (root) {
 
   const glitchNav = el("button", "nav-pill active", "Glitch Arena");
   glitchNav.type = "button";
-  glitchNav.setAttribute("aria-current", "page");
 
-  const barrierNav = el("button", "nav-pill", "Barrier Golf (soon)");
+  const barrierNav = el("button", "nav-pill", "Barrier Golf");
   barrierNav.type = "button";
-  barrierNav.disabled = true;
 
   const jitNav = el("button", "nav-pill", "JIT Liar (soon)");
   jitNav.type = "button";
@@ -49,13 +50,46 @@ if (root) {
     () => new Worker(new URL("./worker/lab.worker.ts", import.meta.url), { type: "module" }),
   );
 
-  const workspace = createGlitchArena(client);
+  const glitchView = createGlitchArena(client);
+  const barrierView = createBarrierGolf(client);
+
+  function setLab(next: ActiveLab, updateHash: boolean): void {
+    const isGlitch = next === "glitch";
+    glitchView.classList.toggle("hidden", !isGlitch);
+    barrierView.classList.toggle("hidden", isGlitch);
+
+    glitchNav.classList.toggle("active", isGlitch);
+    barrierNav.classList.toggle("active", !isGlitch);
+
+    if (isGlitch) {
+      glitchNav.setAttribute("aria-current", "page");
+      barrierNav.removeAttribute("aria-current");
+    } else {
+      barrierNav.setAttribute("aria-current", "page");
+      glitchNav.removeAttribute("aria-current");
+    }
+
+    if (updateHash) {
+      window.location.hash = isGlitch ? "#glitch" : "#barrier";
+    }
+  }
+
+  glitchNav.addEventListener("click", () => setLab("glitch", true));
+  barrierNav.addEventListener("click", () => setLab("barrier", true));
+  window.addEventListener("hashchange", () => {
+    const h = window.location.hash.toLowerCase();
+    setLab(h === "#barrier" ? "barrier" : "glitch", false);
+  });
+
+  const initial: ActiveLab =
+    window.location.hash.toLowerCase() === "#barrier" ? "barrier" : "glitch";
+  setLab(initial, false);
 
   const footer = el(
     "footer",
     "footer mono small-text muted",
-    "Client-side WASM only · No backend · Strict CSP · Local progress key: lab.glitch.v1",
+    "Client-side WASM only · No backend · Strict CSP · Local keys: lab.glitch.v1, lab.barrier.v1",
   );
 
-  root.append(header, workspace, footer);
+  root.append(header, glitchView, barrierView, footer);
 }
