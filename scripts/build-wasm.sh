@@ -23,11 +23,17 @@ rm -rf web/src/wasm-pkg
 mkdir -p web/src/wasm-pkg
 wasm-bindgen --target web --out-dir web/src/wasm-pkg target/wasm32-unknown-unknown/release/uarch_wasm.wasm
 
-# Verify oracle solution HARD is NOT compiled into the browser WASM bundle
+# Verify oracle solutions/solvers are NOT compiled into the browser WASM bundle
 if grep -qa "li s2, 0x2000" web/src/wasm-pkg/uarch_wasm_bg.wasm; then
   echo "[build-wasm] SECURITY ERROR: oracle HARD program leaked into WASM binary!" >&2
   exit 1
 fi
+for sym in solve_par enumerate_thread_variants; do
+  if grep -qa "${sym}" web/src/wasm-pkg/uarch_wasm_bg.wasm; then
+    echo "[build-wasm] SECURITY ERROR: oracle solver symbol '${sym}' leaked into WASM binary!" >&2
+    exit 1
+  fi
+done
 
 WASM_BYTES="$(stat -c '%s' web/src/wasm-pkg/uarch_wasm_bg.wasm)"
-echo "[build-wasm] OK: web/src/wasm-pkg/uarch_wasm_bg.wasm (${WASM_BYTES} bytes, HARD absent, version=${CLI_VER})"
+echo "[build-wasm] OK: web/src/wasm-pkg/uarch_wasm_bg.wasm (${WASM_BYTES} bytes, HARD/solve_par absent, version=${CLI_VER})"

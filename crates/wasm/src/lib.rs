@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wasm_bindgen::prelude::wasm_bindgen;
 
+use barrier_core::{
+    check_level, level_spec, run_litmus_suite, InputError as BarrierInputError, LevelId, LevelSpec,
+    Model, ThreadAnnotations, ACQ_COST, DEFAULT_MAX_STATES, REL_COST,
+};
 use glitch_core::{
     assemble, check, functional_failures, run, run_traced, search_vector_range, Fault,
     FunctionalFailure, InputError, BOOT_MAGIC, E, FUNCTIONAL_STEP_LIMIT, REJECT_MAGIC, VEC_A,
@@ -24,6 +28,7 @@ struct Request {
 enum ErrorValue {
     Message(String),
     Input(InputError),
+    BarrierInput(BarrierInputError),
 }
 
 #[derive(Debug, Serialize)]
@@ -143,6 +148,89 @@ fn err_msg(id: u64, message: impl Into<String>) -> String {
     };
     serde_json::to_string(&resp)
         .unwrap_or_else(|_| r#"{"id":0,"ok":false,"error":"serialization failed"}"#.to_string())
+}
+
+#[derive(Debug, Serialize)]
+struct BarrierCosts {
+    st: u32,
+    ld: u32,
+    sy: u32,
+    acq: u32,
+    rel: u32,
+}
+
+#[derive(Debug, Serialize)]
+struct BarrierLevelsData {
+    levels: Vec<LevelSpec>,
+    costs: BarrierCosts,
+    models: Vec<&'static str>,
+    max_states: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct BarrierCheckPayload {
+    level: String,
+    model: Model,
+    #[serde(default)]
+    annotations: Option<Vec<ThreadAnnotations>>,
+    #[serde(default)]
+    max_states: Option<usize>,
+}
+
+fn err_barrier_input(id: u64, err: BarrierInputError) -> String {
+    let resp: Response<()> = Response {
+        id,
+        ok: false,
+        data: None,
+        error: Some(ErrorValue::BarrierInput(err)),
+    };
+    serde_json::to_string(&resp)
+        .unwrap_or_else(|_| r#"{"id":0,"ok":false,"error":"serialization failed"}"#.to_string())
+}
+
+fn handle_barrier(id: u64, op: &str, payload: Value) -> String {
+    match op {
+        "levels" => ok_resp(
+            id,
+            BarrierLevelsData {
+                levels: LevelId::ALL.into_iter().map(level_spec).collect(),
+                costs: BarrierCosts {
+                    st: 3,
+                    ld: 3,
+                    sy: 6,
+                    acq: ACQ_COST,
+                    rel: REL_COST,
+                },
+                models: vec!["SC", "TSO", "WEAK"],
+                max_states: DEFAULT_MAX_STATES,
+            },
+        ),
+        "litmus" => ok_resp(id, run_litmus_suite()),
+        "check" => {
+            let p: BarrierCheckPayload = match serde_json::from_value(payload) {
+                Ok(v) => v,
+                Err(e) => return err_msg(id, format!("invalid payload: {e}")),
+            };
+            let Some(level) = LevelId::from_str_id(&p.level) else {
+                return err_barrier_input(
+                    id,
+                    BarrierInputError::new(
+                        1,
+                        format!(
+                            "unknown Barrier Golf level '{}'; expected MP, SB, RING, or SEQLOCK",
+                            p.level
+                        ),
+                    ),
+                );
+            };
+            let max_states = p.max_states.unwrap_or(DEFAULT_MAX_STATES).min(DEFAULT_MAX_STATES);
+            match check_level(p.model, level, p.annotations.as_deref(), max_states) {
+                Ok(res) => ok_resp(id, res),
+                Err(e) => err_barrier_input(id, e),
+            }
+        }
+        _ => err_msg(id, format!("not implemented: barrier:{op}")),
+    }
 }
 
 fn err_input(id: u64, err: InputError) -> String {
@@ -335,6 +423,7 @@ fn dispatch_inner(req_json: &str) -> String {
             },
         ),
         ("glitch", op) => handle_glitch(req.id, op, req.payload),
+        ("barrier", op) => handle_barrier(req.id, op, req.payload),
         _ => err_msg(req.id, format!("not implemented: {}:{}", req.lab, req.op)),
     }
 }
@@ -371,9 +460,138 @@ mod tests {
 
     #[test]
     fn unknown_op_returns_error() {
-        let v = call(serde_json::json!({"id":2,"lab":"barrier","op":"check","payload":{}}));
+        let v = call(serde_json::json!({"id":2,"lab":"jit","op":"check","payload":{}}));
         assert_eq!(v["id"], 2);
         assert_eq!(v["ok"], false);
+        let v2 = call(serde_json::json!({"id":3,"lab":"barrier","op":"bogus","payload":{}}));
+        assert_eq!(v2["id"], 3);
+        assert_eq!(v2["ok"], false);
+    }
+
+    #[test]
+    fn barrier_levels_litmus_and_check_match_oracle() {
+        let lv = call(serde_json::json!({"id":20,"lab":"barrier","op":"levels","payload":{}}));
+        assert_eq!(lv["ok"], true);
+        assert_eq!(lv["data"]["levels"].as_array().map(Vec::len), Some(4));
+        assert_eq!(
+            lv["data"]["costs"],
+            serde_json::json!({"st":3,"ld":3,"sy":6,"acq":2,"rel":2})
+        );
+
+        let lit = call(serde_json::json!({"id":21,"lab":"barrier","op":"litmus","payload":{}}));
+        assert_eq!(lit["ok"], true);
+        let arr = lit["data"].as_array().expect("litmus array");
+        assert_eq!(arr.len(), 16);
+        assert!(arr.iter().all(|r| r["passed"] == true));
+
+        let mp_bad = call(serde_json::json!({
+            "id": 22, "lab": "barrier", "op": "check",
+            "payload": { "level": "MP", "model": "WEAK" }
+        }));
+        assert_eq!(mp_bad["ok"], true);
+        assert_eq!(mp_bad["data"]["states_explored"], 40);
+        assert_eq!(mp_bad["data"]["outcomes"], 3);
+        assert_eq!(mp_bad["data"]["violated"], true);
+        assert_eq!(
+            mp_bad["data"]["counterexample"]["trace"].as_array().map(Vec::len),
+            Some(5)
+        );
+
+        let seq_bad = call(serde_json::json!({
+            "id": 23, "lab": "barrier", "op": "check",
+            "payload": { "level": "SEQLOCK", "model": "WEAK" }
+        }));
+        assert_eq!(seq_bad["ok"], true);
+        assert_eq!(seq_bad["data"]["states_explored"], 1050);
+        assert_eq!(seq_bad["data"]["outcomes"], 9);
+        assert_eq!(seq_bad["data"]["violated"], true);
+        assert_eq!(
+            seq_bad["data"]["counterexample"]["trace"].as_array().map(Vec::len),
+            Some(10)
+        );
+
+        let mp_ok = call(serde_json::json!({
+            "id": 24, "lab": "barrier", "op": "check",
+            "payload": {
+                "level": "MP", "model": "WEAK",
+                "annotations": [
+                    { "fences": {}, "acq_rel": [1] },
+                    { "fences": {}, "acq_rel": [0] }
+                ]
+            }
+        }));
+        assert_eq!(mp_ok["ok"], true);
+        assert_eq!(mp_ok["data"]["passed"], true);
+        assert_eq!(mp_ok["data"]["cost"], 4);
+
+        let sb_ok = call(serde_json::json!({
+            "id": 25, "lab": "barrier", "op": "check",
+            "payload": {
+                "level": "SB", "model": "TSO",
+                "annotations": [
+                    { "fences": { "1": "sy" }, "acq_rel": [] },
+                    { "fences": { "1": "sy" }, "acq_rel": [] }
+                ]
+            }
+        }));
+        assert_eq!(sb_ok["ok"], true);
+        assert_eq!(sb_ok["data"]["passed"], true);
+        assert_eq!(sb_ok["data"]["cost"], 12);
+
+        let seq_ok = call(serde_json::json!({
+            "id": 26, "lab": "barrier", "op": "check",
+            "payload": {
+                "level": "SEQLOCK", "model": "WEAK",
+                "annotations": [
+                    { "fences": { "1": "st" }, "acq_rel": [3] },
+                    { "fences": { "4": "ld" }, "acq_rel": [0] }
+                ]
+            }
+        }));
+        assert_eq!(seq_ok["ok"], true);
+        assert_eq!(seq_ok["data"]["passed"], true);
+        assert_eq!(seq_ok["data"]["cost"], 10);
+
+        let bad_gap = call(serde_json::json!({
+            "id": 27, "lab": "barrier", "op": "check",
+            "payload": {
+                "level": "MP", "model": "WEAK",
+                "annotations": [
+                    { "fences": { "0": "sy" }, "acq_rel": [] },
+                    { "fences": {}, "acq_rel": [] }
+                ]
+            }
+        }));
+        assert_eq!(bad_gap["ok"], false);
+        assert!(bad_gap["error"]["line"].as_u64().is_some());
+
+        let bad_req = call(serde_json::json!({
+            "id": 28, "lab": "barrier", "op": "check",
+            "payload": {
+                "level": "MP", "model": "WEAK",
+                "annotations": [
+                    { "fences": {}, "acq_rel": [] },
+                    { "fences": {}, "acq_rel": [1] }
+                ]
+            }
+        }));
+        assert_eq!(bad_req["ok"], false);
+        assert!(bad_req["error"]["line"].as_u64().is_some());
+
+        let bad_lvl = call(serde_json::json!({
+            "id": 29, "lab": "barrier", "op": "check",
+            "payload": { "level": "BAD", "model": "WEAK" }
+        }));
+        assert_eq!(bad_lvl["ok"], false);
+        assert!(bad_lvl["error"]["line"].as_u64().is_some());
+
+        let trunc = call(serde_json::json!({
+            "id": 30, "lab": "barrier", "op": "check",
+            "payload": { "level": "SEQLOCK", "model": "WEAK", "max_states": 10 }
+        }));
+        assert_eq!(trunc["ok"], true);
+        assert_eq!(trunc["data"]["truncated"], true);
+        assert_eq!(trunc["data"]["passed"], false);
     }
 
     #[test]
@@ -482,6 +700,8 @@ mod tests {
             "check",
             "check_prep",
             "check_slice",
+            "levels",
+            "litmus",
             "bogus",
             "",
         ];
@@ -499,6 +719,12 @@ mod tests {
             serde_json::json!({"source": "nop\necall", "level": 0}),
             serde_json::json!({"source": "nop\necall", "level": 99}),
             serde_json::json!({"source": "nop\necall", "vector": "A", "include_flips": false, "base_t": 99999999, "t_start": 50, "t_end": 10, "max_bypasses": 99999}),
+            serde_json::json!({"level": "NOPE", "model": "WEAK"}),
+            serde_json::json!({"level": "MP", "model": "INVALID"}),
+            serde_json::json!({"level": "MP", "model": "WEAK", "annotations": [{"fences": {"abc": "sy"}, "acq_rel": []}, {"fences": {}, "acq_rel": []}]}),
+            serde_json::json!({"level": "MP", "model": "WEAK", "annotations": [{"fences": {"99": "sy"}, "acq_rel": [99]}]}),
+            serde_json::json!({"level": "SEQLOCK", "model": "WEAK", "max_states": 0}),
+            serde_json::json!({"level": "MP", "model": "SC", "max_states": 999999999}),
         ];
 
         for i in 0..5_000 {
