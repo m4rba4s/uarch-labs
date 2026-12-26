@@ -1,0 +1,14 @@
+[package]
+name = "uarch-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+glitch-core = { path = "../glitch-core" }
+barrier-core = { path = "../barrier-core" }
+jit-core = { path = "../jit-core" }
+serde_json.workspace = true

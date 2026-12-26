@@ -1,0 +1,19 @@
+[package]
+name = "uarch-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glitch-core = { path = "../glitch-core" }
+barrier-core = { path = "../barrier-core" }
+jit-core = { path = "../jit-core" }
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true

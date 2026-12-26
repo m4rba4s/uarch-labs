@@ -1,0 +1,407 @@
+{
+ "rules": {
+  "add.64": [
+   "add64 {dst}, {src}"
+  ],
+  "sub.64": [
+   "sub64 {dst}, {src}"
+  ],
+  "mul.64": [
+   "mul64 {dst}, {src}"
+  ],
+  "or.64": [
+   "or64 {dst}, {src}"
+  ],
+  "and.64": [
+   "and64 {dst}, {src}"
+  ],
+  "xor.64": [
+   "xor64 {dst}, {src}"
+  ],
+  "mov.64": [
+   "mov64 {dst}, {src}"
+  ],
+  "neg.64": [
+   "neg64 {dst}"
+  ],
+  "lsh.64": [
+   "mov64 r10, {src}",
+   "mov64 r9, rcx",
+   "mov64 r11, {dst}",
+   "mov64 rcx, r10",
+   "shl64 r11",
+   "mov64 rcx, r9",
+   "mov64 {dst}, r11"
+  ],
+  "rsh.64": [
+   "mov64 r10, {src}",
+   "mov64 r9, rcx",
+   "mov64 r11, {dst}",
+   "mov64 rcx, r10",
+   "shr64 r11",
+   "mov64 rcx, r9",
+   "mov64 {dst}, r11"
+  ],
+  "arsh.64": [
+   "mov64 r10, {src}",
+   "mov64 r9, rcx",
+   "mov64 r11, {dst}",
+   "mov64 rcx, r10",
+   "sar64 r11",
+   "mov64 rcx, r9",
+   "mov64 {dst}, r11"
+  ],
+  "div.64": [
+   "mov64 r10, {src}",
+   "cmpi64 r10, 0",
+   "jne NZ",
+   "movi64 {dst}, 0",
+   "jmp END",
+   "NZ:",
+   "mov64 r9, rax",
+   "mov64 r11, rdx",
+   "mov64 rax, {dst}",
+   "movi64 rdx, 0",
+   "div64 r10",
+   "mov64 r10, rax",
+   "mov64 rax, r9",
+   "mov64 rdx, r11",
+   "mov64 {dst}, r10",
+   "END:"
+  ],
+  "mod.64": [
+   "mov64 r10, {src}",
+   "cmpi64 r10, 0",
+   "jne NZ",
+   "mov64 {dst}, {dst}",
+   "jmp END",
+   "NZ:",
+   "mov64 r9, rax",
+   "mov64 r11, rdx",
+   "mov64 rax, {dst}",
+   "movi64 rdx, 0",
+   "div64 r10",
+   "mov64 r10, rdx",
+   "mov64 rax, r9",
+   "mov64 rdx, r11",
+   "mov64 {dst}, r10",
+   "END:"
+  ],
+  "sdiv.64": [
+   "mov64 r10, {src}",
+   "cmpi64 r10, 0",
+   "jne NZ",
+   "movi64 {dst}, 0",
+   "jmp END",
+   "NZ:",
+   "cmpi64 r10, -1",
+   "jne GO",
+   "neg64 {dst}",
+   "jmp END",
+   "GO:",
+   "mov64 r9, rax",
+   "mov64 r11, rdx",
+   "mov64 rax, {dst}",
+   "cqo",
+   "idiv64 r10",
+   "mov64 r10, rax",
+   "mov64 rax, r9",
+   "mov64 rdx, r11",
+   "mov64 {dst}, r10",
+   "END:"
+  ],
+  "smod.64": [
+   "mov64 r10, {src}",
+   "cmpi64 r10, 0",
+   "jne NZ",
+   "mov64 {dst}, {dst}",
+   "jmp END",
+   "NZ:",
+   "cmpi64 r10, -1",
+   "jne GO",
+   "movi64 {dst}, 0",
+   "jmp END",
+   "GO:",
+   "mov64 r9, rax",
+   "mov64 r11, rdx",
+   "mov64 rax, {dst}",
+   "cqo",
+   "idiv64 r10",
+   "mov64 r10, rdx",
+   "mov64 rax, r9",
+   "mov64 rdx, r11",
+   "mov64 {dst}, r10",
+   "END:"
+  ],
+  "add.32": [
+   "add32 {dst}, {src}"
+  ],
+  "sub.32": [
+   "sub32 {dst}, {src}"
+  ],
+  "mul.32": [
+   "mul32 {dst}, {src}"
+  ],
+  "or.32": [
+   "or32 {dst}, {src}"
+  ],
+  "and.32": [
+   "and32 {dst}, {src}"
+  ],
+  "xor.32": [
+   "xor32 {dst}, {src}"
+  ],
+  "mov.32": [
+   "mov32 {dst}, {src}"
+  ],
+  "neg.32": [
+   "neg32 {dst}"
+  ],
+  "lsh.32": [
+   "mov64 r10, {src}",
+   "mov64 r9, rcx",
+   "mov64 r11, {dst}",
+   "mov64 rcx, r10",
+   "shl32 r11",
+   "mov64 rcx, r9",
+   "mov64 {dst}, r11"
+  ],
+  "rsh.32": [
+   "mov64 r10, {src}",
+   "mov64 r9, rcx",
+   "mov64 r11, {dst}",
+   "mov64 rcx, r10",
+   "shr32 r11",
+   "mov64 rcx, r9",
+   "mov64 {dst}, r11"
+  ],
+  "arsh.32": [
+   "mov64 r10, {src}",
+   "mov64 r9, rcx",
+   "mov64 r11, {dst}",
+   "mov64 rcx, r10",
+   "sar32 r11",
+   "mov64 rcx, r9",
+   "mov64 {dst}, r11"
+  ],
+  "div.32": [
+   "mov64 r10, {src}",
+   "cmpi32 r10, 0",
+   "jne NZ",
+   "movi64 {dst}, 0",
+   "jmp END",
+   "NZ:",
+   "mov64 r9, rax",
+   "mov64 r11, rdx",
+   "mov64 rax, {dst}",
+   "movi64 rdx, 0",
+   "div32 r10",
+   "mov64 r10, rax",
+   "mov64 rax, r9",
+   "mov64 rdx, r11",
+   "mov32 {dst}, r10",
+   "END:"
+  ],
+  "mod.32": [
+   "mov64 r10, {src}",
+   "cmpi32 r10, 0",
+   "jne NZ",
+   "mov32 {dst}, {dst}",
+   "jmp END",
+   "NZ:",
+   "mov64 r9, rax",
+   "mov64 r11, rdx",
+   "mov64 rax, {dst}",
+   "movi64 rdx, 0",
+   "div32 r10",
+   "mov64 r10, rdx",
+   "mov64 rax, r9",
+   "mov64 rdx, r11",
+   "mov32 {dst}, r10",
+   "END:"
+  ],
+  "sdiv.32": [
+   "mov64 r10, {src}",
+   "cmpi32 r10, 0",
+   "jne NZ",
+   "movi64 {dst}, 0",
+   "jmp END",
+   "NZ:",
+   "cmpi32 r10, -1",
+   "jne GO",
+   "neg32 {dst}",
+   "jmp END",
+   "GO:",
+   "mov64 r9, rax",
+   "mov64 r11, rdx",
+   "mov64 rax, {dst}",
+   "cdq",
+   "idiv32 r10",
+   "mov64 r10, rax",
+   "mov64 rax, r9",
+   "mov64 rdx, r11",
+   "mov32 {dst}, r10",
+   "END:"
+  ],
+  "smod.32": [
+   "mov64 r10, {src}",
+   "cmpi32 r10, 0",
+   "jne NZ",
+   "mov32 {dst}, {dst}",
+   "jmp END",
+   "NZ:",
+   "cmpi32 r10, -1",
+   "jne GO",
+   "movi64 {dst}, 0",
+   "jmp END",
+   "GO:",
+   "mov64 r9, rax",
+   "mov64 r11, rdx",
+   "mov64 rax, {dst}",
+   "cdq",
+   "idiv32 r10",
+   "mov64 r10, rdx",
+   "mov64 rax, r9",
+   "mov64 rdx, r11",
+   "mov32 {dst}, r10",
+   "END:"
+  ],
+  "movsx8.64": [
+   "movsx8_64 {dst}, {src}"
+  ],
+  "movsx16.64": [
+   "movsx16_64 {dst}, {src}"
+  ],
+  "movsx32.64": [
+   "movsx32_64 {dst}, {src}"
+  ],
+  "movsx8_32.32": [
+   "movsx8_32 {dst}, {src}"
+  ],
+  "movsx16_32.32": [
+   "movsx16_32 {dst}, {src}"
+  ]
+ },
+ "mutants": {
+  "L1": {
+   "rule": "mov.32",
+   "body": [
+    "mov64 {dst}, {src}"
+   ],
+   "witness": "mov32 r0, -1"
+  },
+  "L2": {
+   "rule": "arsh.32",
+   "body": [
+    "mov64 r10, {src}",
+    "mov64 r9, rcx",
+    "mov64 r11, {dst}",
+    "mov64 rcx, r10",
+    "sar64 r11",
+    "mov64 rcx, r9",
+    "mov32 {dst}, r11"
+   ],
+   "witness": "mov32 r0, -2147483648; arsh32 r0, 1"
+  },
+  "L3": {
+   "rule": "lsh.64",
+   "body": [
+    "mov64 rcx, {src}",
+    "shl64 {dst}"
+   ],
+   "witness": "mov r1, 1; mov r2, 3; mov r4, 7; lsh r1, r2"
+  },
+  "L4": {
+   "rule": "div.64",
+   "body": [
+    "mov64 r10, {src}",
+    "cmpi64 r10, 0",
+    "jne NZ",
+    "movi64 {dst}, 0",
+    "jmp END",
+    "NZ:",
+    "mov64 r9, rax",
+    "mov64 rax, {dst}",
+    "movi64 rdx, 0",
+    "div64 r10",
+    "mov64 r10, rax",
+    "mov64 rax, r9",
+    "mov64 {dst}, r10",
+    "END:"
+   ],
+   "witness": "mov r3, 99; mov r0, 10; mov r1, 2; div r0, r1"
+  },
+  "L5": {
+   "rule": "mod.32",
+   "body": [
+    "mov64 r10, {src}",
+    "cmpi32 r10, 0",
+    "jne NZ",
+    "jmp END",
+    "NZ:",
+    "mov64 r9, rax",
+    "mov64 r11, rdx",
+    "mov64 rax, {dst}",
+    "movi64 rdx, 0",
+    "div32 r10",
+    "mov64 r10, rdx",
+    "mov64 rax, r9",
+    "mov64 rdx, r11",
+    "mov32 {dst}, r10",
+    "END:"
+   ],
+   "witness": "lddw r0, 0x100000005; mov r1, 0; mod32 r0, r1"
+  },
+  "L6": {
+   "rule": "movsx8_32.32",
+   "body": [
+    "movsx8_64 {dst}, {src}"
+   ],
+   "witness": "mov r1, 0x80; movsx8_32 r0, r1"
+  },
+  "L7": {
+   "rule": "div.32",
+   "body": [
+    "mov64 r10, {src}",
+    "cmpi64 r10, 0",
+    "jne NZ",
+    "movi64 {dst}, 0",
+    "jmp END",
+    "NZ:",
+    "mov64 r9, rax",
+    "mov64 r11, rdx",
+    "mov64 rax, {dst}",
+    "movi64 rdx, 0",
+    "div32 r10",
+    "mov64 r10, rax",
+    "mov64 rax, r9",
+    "mov64 rdx, r11",
+    "mov32 {dst}, r10",
+    "END:"
+   ],
+   "witness": "lddw r1, 0x100000000; mov r0, 7; div32 r0, r1"
+  },
+  "L8": {
+   "rule": "sdiv.64",
+   "body": [
+    "mov64 r10, {src}",
+    "cmpi64 r10, 0",
+    "jne NZ",
+    "movi64 {dst}, 0",
+    "jmp END",
+    "NZ:",
+    "mov64 r9, rax",
+    "mov64 r11, rdx",
+    "mov64 rax, {dst}",
+    "cqo",
+    "idiv64 r10",
+    "mov64 r10, rax",
+    "mov64 rax, r9",
+    "mov64 rdx, r11",
+    "mov64 {dst}, r10",
+    "END:"
+   ],
+   "witness": "lddw r0, 0x8000000000000000; mov r1, -1; sdiv r0, r1"
+  }
+ }
+}
