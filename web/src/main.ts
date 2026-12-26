@@ -1,8 +1,9 @@
 import { createBarrierGolf } from "./barrier/view";
 import { createGlitchArena } from "./glitch/view";
+import { createJitLiar } from "./jit/view";
 import { LabWorkerClient } from "./worker/protocol";
 
-type ActiveLab = "glitch" | "barrier";
+type ActiveLab = "glitch" | "barrier" | "jit";
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -13,6 +14,13 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function labFromHash(hash: string): ActiveLab {
+  const h = hash.toLowerCase();
+  if (h === "#barrier") return "barrier";
+  if (h === "#jit") return "jit";
+  return "glitch";
 }
 
 const root = document.getElementById("app");
@@ -38,9 +46,8 @@ if (root) {
   const barrierNav = el("button", "nav-pill", "Barrier Golf");
   barrierNav.type = "button";
 
-  const jitNav = el("button", "nav-pill", "JIT Liar (soon)");
+  const jitNav = el("button", "nav-pill", "JIT Liar");
   jitNav.type = "button";
-  jitNav.disabled = true;
 
   nav.append(glitchNav, barrierNav, jitNav);
   brandRow.append(brandLeft, nav);
@@ -50,46 +57,46 @@ if (root) {
     () => new Worker(new URL("./worker/lab.worker.ts", import.meta.url), { type: "module" }),
   );
 
-  const glitchView = createGlitchArena(client);
-  const barrierView = createBarrierGolf(client);
+  const views: Record<ActiveLab, HTMLElement> = {
+    glitch: createGlitchArena(client),
+    barrier: createBarrierGolf(client),
+    jit: createJitLiar(client),
+  };
+
+  const navBtns: Record<ActiveLab, HTMLButtonElement> = {
+    glitch: glitchNav,
+    barrier: barrierNav,
+    jit: jitNav,
+  };
 
   function setLab(next: ActiveLab, updateHash: boolean): void {
-    const isGlitch = next === "glitch";
-    glitchView.classList.toggle("hidden", !isGlitch);
-    barrierView.classList.toggle("hidden", isGlitch);
-
-    glitchNav.classList.toggle("active", isGlitch);
-    barrierNav.classList.toggle("active", !isGlitch);
-
-    if (isGlitch) {
-      glitchNav.setAttribute("aria-current", "page");
-      barrierNav.removeAttribute("aria-current");
-    } else {
-      barrierNav.setAttribute("aria-current", "page");
-      glitchNav.removeAttribute("aria-current");
+    for (const id of ["glitch", "barrier", "jit"] as const) {
+      const active = id === next;
+      views[id].classList.toggle("hidden", !active);
+      navBtns[id].classList.toggle("active", active);
+      if (active) {
+        navBtns[id].setAttribute("aria-current", "page");
+      } else {
+        navBtns[id].removeAttribute("aria-current");
+      }
     }
-
     if (updateHash) {
-      window.location.hash = isGlitch ? "#glitch" : "#barrier";
+      window.location.hash = `#${next}`;
     }
   }
 
   glitchNav.addEventListener("click", () => setLab("glitch", true));
   barrierNav.addEventListener("click", () => setLab("barrier", true));
-  window.addEventListener("hashchange", () => {
-    const h = window.location.hash.toLowerCase();
-    setLab(h === "#barrier" ? "barrier" : "glitch", false);
-  });
+  jitNav.addEventListener("click", () => setLab("jit", true));
+  window.addEventListener("hashchange", () => setLab(labFromHash(window.location.hash), false));
 
-  const initial: ActiveLab =
-    window.location.hash.toLowerCase() === "#barrier" ? "barrier" : "glitch";
-  setLab(initial, false);
+  setLab(labFromHash(window.location.hash), false);
 
   const footer = el(
     "footer",
     "footer mono small-text muted",
-    "Client-side WASM only · No backend · Strict CSP · Local keys: lab.glitch.v1, lab.barrier.v1",
+    "Client-side WASM only · No backend · Strict CSP · Local keys: lab.glitch.v1, lab.barrier.v1, lab.jit.v1",
   );
 
-  root.append(header, glitchView, barrierView, footer);
+  root.append(header, views.glitch, views.barrier, views.jit, footer);
 }
