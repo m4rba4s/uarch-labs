@@ -9,6 +9,6 @@ workspace = true
 
 [dependencies]
 glitch-core = { path = "../glitch-core", features = ["oracle-programs"] }
-barrier-core = { path = "../barrier-core" }
+barrier-core = { path = "../barrier-core", features = ["oracle-solver"] }
 jit-core = { path = "../jit-core" }
 serde_json.workspace = true

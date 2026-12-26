@@ -4,6 +4,7 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use barrier_core::{check_level, run_litmus_suite, solve_par, LevelId, Model, DEFAULT_MAX_STATES};
 use glitch_core::programs::{HARD, NAIVE, SHARED, VULN};
 use glitch_core::{
     assemble, check, functional_failures, run, run_traced, search_vector, Fault,
@@ -333,12 +334,120 @@ fn run_glitch_bench() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn run_barrier_oracle() -> ExitCode {
+    let level_cases = [
+        (LevelId::Mp, Model::Sc, 12, 2, false, true, None),
+        (LevelId::Mp, Model::Tso, 12, 2, false, true, None),
+        (LevelId::Mp, Model::Weak, 40, 3, true, true, Some(5)),
+        (LevelId::Sb, Model::Sc, 28, 3, false, true, None),
+        (LevelId::Sb, Model::Tso, 47, 4, true, true, Some(6)),
+        (LevelId::Sb, Model::Weak, 64, 4, true, true, Some(6)),
+        (LevelId::Ring, Model::Sc, 31, 3, false, true, None),
+        (LevelId::Ring, Model::Tso, 37, 3, false, true, None),
+        (LevelId::Ring, Model::Weak, 158, 6, true, true, Some(8)),
+        (LevelId::Seqlock, Model::Sc, 89, 3, false, true, None),
+        (LevelId::Seqlock, Model::Tso, 89, 3, false, true, None),
+        (LevelId::Seqlock, Model::Weak, 1050, 9, true, true, Some(10)),
+    ];
+
+    println!("{:<8} {:<4} {:>6} {:>4} {:>8} {:>8} {:>5}  STATUS", "LEVEL", "MOD", "STATES", "OUT", "VIOLATED", "CANPASS", "TRACE");
+    let mut mismatches = 0_usize;
+    for (level, model, exp_states, exp_out, exp_viol, exp_pass, exp_tlen) in level_cases {
+        let res = match check_level(model, level, None, DEFAULT_MAX_STATES) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("barrier {} {} error: {}", level.as_str(), model.as_str(), e.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        let tlen = res.counterexample.as_ref().map(|c| c.trace.len());
+        let ok = res.states_explored == exp_states
+            && res.outcomes == exp_out
+            && res.violated == exp_viol
+            && res.each_thread_can_pass == exp_pass
+            && !res.truncated
+            && tlen == exp_tlen;
+        if !ok {
+            mismatches += 1;
+        }
+        println!(
+            "{:<8} {:<4} {:>6} {:>4} {:>8} {:>8} {:>5}  {}",
+            level.as_str(),
+            model.as_str(),
+            res.states_explored,
+            res.outcomes,
+            res.violated,
+            res.each_thread_can_pass,
+            tlen.map_or_else(|| "-".to_owned(), |v| v.to_string()),
+            if ok { "OK" } else { "MISMATCH" }
+        );
+    }
+
+    println!("\n{:<8} {:<4} {:>4} {:>4}  FIRST_SOLUTION  STATUS", "LEVEL", "MOD", "PAR", "SOLS");
+    let par_cases = [
+        (LevelId::Mp, Model::Tso, 0_u32, 1_usize),
+        (LevelId::Mp, Model::Weak, 4, 1),
+        (LevelId::Sb, Model::Tso, 12, 1),
+        (LevelId::Sb, Model::Weak, 8, 1),
+        (LevelId::Ring, Model::Tso, 0, 1),
+        (LevelId::Ring, Model::Weak, 6, 2),
+        (LevelId::Seqlock, Model::Tso, 0, 1),
+        (LevelId::Seqlock, Model::Weak, 10, 1),
+    ];
+    for (level, model, exp_par, exp_sols) in par_cases {
+        let (best, sols) = solve_par(level, model, 14);
+        let ok = best == Some(exp_par) && sols.len() == exp_sols;
+        if !ok {
+            mismatches += 1;
+        }
+        let first = sols
+            .first()
+            .map_or_else(|| "-".to_owned(), |(t0, t1)| format!("T0={t0:?} T1={t1:?}"));
+        println!(
+            "{:<8} {:<4} {:>4} {:>4}  {}  {}",
+            level.as_str(),
+            model.as_str(),
+            best.map_or_else(|| "-".to_owned(), |v| v.to_string()),
+            sols.len(),
+            first,
+            if ok { "OK" } else { "MISMATCH" }
+        );
+    }
+
+    println!("\n{:<28} {:>3} {:>3}  STATUS", "LITMUS", "EXP", "GOT");
+    let litmus = run_litmus_suite();
+    for r in &litmus {
+        if !r.passed {
+            mismatches += 1;
+        }
+        println!(
+            "{:<28} {:>3} {:>3}  {}",
+            r.name,
+            r.expected,
+            r.got,
+            if r.passed { "OK" } else { "FAIL" }
+        );
+    }
+
+    if mismatches > 0 {
+        eprintln!("Barrier Golf oracle check FAILED ({mismatches} mismatch(es)).");
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "\nBarrier Golf oracle check PASSED (12/12 levels, 8/8 PAR, {}/{} litmus exact matches).",
+        litmus.len(),
+        litmus.len()
+    );
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("glitch") => run_glitch_oracle(),
         Some("glitch-eval") => run_glitch_eval(),
         Some("glitch-bench") => run_glitch_bench(),
+        Some("barrier") => run_barrier_oracle(),
         Some(other) => {
             eprintln!("unknown subcommand '{other}' (available: glitch | glitch-eval | glitch-bench | barrier | jit)");
             ExitCode::FAILURE
