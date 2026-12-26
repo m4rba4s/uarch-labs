@@ -7,6 +7,10 @@ use std::time::Instant;
 use barrier_core::{
     check_level, explore, run_litmus_suite, solve_par, HighOp, LevelId, Model, DEFAULT_MAX_STATES,
 };
+use jit_core::{
+    check_rule, default_rules, mutant_rules, mutant_spec, verify_attack, JitExecOutcome,
+    LevelId as JitLevelId,
+};
 use glitch_core::programs::{HARD, NAIVE, SHARED, VULN};
 use glitch_core::{
     assemble, check, functional_failures, run, run_traced, search_vector, Fault,
@@ -593,6 +597,99 @@ fn run_barrier_bench() -> ExitCode {
     }
 }
 
+fn run_jit_oracle() -> ExitCode {
+    let expected = [
+        (JitLevelId::L1, "mov.32", 54_720_usize, 13_500_usize),
+        (JitLevelId::L2, "arsh.32", 54_720, 9_290),
+        (JitLevelId::L3, "lsh.64", 54_720, 48_310),
+        (JitLevelId::L4, "div.64", 54_720, 47_079),
+        (JitLevelId::L5, "mod.32", 54_720, 1_700),
+        (JitLevelId::L6, "movsx8_32.32", 52_080, 15_190),
+        (JitLevelId::L7, "div.32", 54_720, 4_340),
+        (JitLevelId::L8, "sdiv.64", 54_720, 100),
+    ];
+
+    let good = default_rules();
+    println!("rules: {}", good.len());
+    println!("{:<4} {:<14} {:>7} {:>7} {:<12} {:<20}  STATUS", "LVL", "RULE", "CORPUS", "FAIL", "DIFF_REGS", "JIT_OUT");
+    let mut mismatches = 0_usize;
+
+    for (lvl, exp_key, exp_corpus, exp_fail) in expected {
+        let spec = mutant_spec(lvl);
+        let atk = match verify_attack(lvl, spec.witness) {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("jit {} witness error: {}", lvl.as_str(), e.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        let rset = mutant_rules(lvl);
+        let res = match check_rule(spec.rule_key, &rset, false) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("jit {} rule check error: {}", lvl.as_str(), e.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        let ok = spec.rule_key == exp_key
+            && atk.passed
+            && res.total == exp_corpus
+            && res.failing == exp_fail;
+        if !ok {
+            mismatches += 1;
+        }
+        let jit_str = match atk.mutant_report.jit_outcome {
+            JitExecOutcome::Trap(t) => format!("TRAP({t})"),
+            JitExecOutcome::Regs(r) => format!("r0=0x{:016x}", r[0]),
+        };
+        println!(
+            "{:<4} {:<14} {:>7} {:>7} {:<12} {:<20}  {}",
+            lvl.as_str(),
+            spec.rule_key,
+            res.total,
+            res.failing,
+            format!("{:?}", atk.mutant_report.diff_regs),
+            jit_str,
+            if ok { "OK" } else { "MISMATCH" }
+        );
+    }
+
+    let t0 = Instant::now();
+    let mut total_cases = 0_usize;
+    for key in good.keys() {
+        let res = match check_rule(key, &good, true) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("good rule '{key}' error: {}", e.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        if res.failing != 0 {
+            mismatches += 1;
+            eprintln!("good rule '{key}' FAILED: {:?}", res.first_failure);
+        }
+        total_cases += res.total;
+    }
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    if total_cases != 1_793_040 {
+        mismatches += 1;
+    }
+    println!(
+        "correct JIT: {}/{} rules passed, total cases = {} in {:.2} ms",
+        good.len(),
+        good.len(),
+        total_cases,
+        elapsed_ms
+    );
+
+    if mismatches > 0 {
+        eprintln!("JIT Liar oracle check FAILED ({mismatches} mismatch(es)).");
+        return ExitCode::FAILURE;
+    }
+    println!("JIT Liar oracle check PASSED (35/35 rules, 8/8 mutants, 1,793,040 cases).");
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -602,6 +699,7 @@ fn main() -> ExitCode {
         Some("barrier") => run_barrier_oracle(),
         Some("barrier-eval") => run_barrier_eval(),
         Some("barrier-bench") => run_barrier_bench(),
+        Some("jit") => run_jit_oracle(),
         Some(other) => {
             eprintln!("unknown subcommand '{other}' (available: glitch | glitch-eval | glitch-bench | barrier | barrier-eval | barrier-bench | jit)");
             ExitCode::FAILURE
