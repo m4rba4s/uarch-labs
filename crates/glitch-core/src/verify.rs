@@ -69,26 +69,36 @@ pub fn functional_failures(code: &[Insn]) -> Vec<FunctionalFailure> {
     failures
 }
 
-/// Exhaustive single-fault search on one `(vec, E)` pair (993 * T runs when `include_flips = true`).
-pub fn search_vector(code: &[Insn], vec: [u32; 4], include_flips: bool) -> VectorSearchResult {
-    let (_, base_t) = run(code, vec, E, None, FUNCTIONAL_STEP_LIMIT);
+/// Exhaustive single-fault search over `t in t_start..t_end.min(base_t)` for one `(vec, E)` pair.
+pub fn search_vector_range(
+    code: &[Insn],
+    vec: [u32; 4],
+    include_flips: bool,
+    t_start: usize,
+    t_end: usize,
+    base_t: usize,
+    max_bypasses: usize,
+) -> VectorSearchResult {
     let limit = base_t.saturating_mul(4).saturating_add(64);
     let mut counts = OutcomeCounts::default();
     let mut skip_bypasses = 0_usize;
     let mut flip_bypasses = 0_usize;
     let mut bypasses = Vec::new();
     let mut runs = 0_usize;
+    let end = t_end.min(base_t);
+    let start = t_start.min(end);
+    let vlabel = vector_label(vec);
 
-    for t in 0..base_t {
+    for t in start..end {
         let fault = Fault::Skip { t };
         let (outcome, steps) = run(code, vec, E, Some(fault), limit);
         counts.record(outcome);
         runs += 1;
         if outcome == Outcome::Boot {
             skip_bypasses += 1;
-            if bypasses.len() < MAX_BYPASSES_REPORTED {
+            if bypasses.len() < max_bypasses {
                 bypasses.push(Bypass {
-                    vector: vector_label(vec).to_owned(),
+                    vector: vlabel.to_owned(),
                     fault,
                     steps,
                 });
@@ -104,9 +114,9 @@ pub fn search_vector(code: &[Insn], vec: [u32; 4], include_flips: bool) -> Vecto
                     runs += 1;
                     if outcome == Outcome::Boot {
                         flip_bypasses += 1;
-                        if bypasses.len() < MAX_BYPASSES_REPORTED {
+                        if bypasses.len() < max_bypasses {
                             bypasses.push(Bypass {
-                                vector: vector_label(vec).to_owned(),
+                                vector: vlabel.to_owned(),
                                 fault,
                                 steps,
                             });
@@ -125,6 +135,20 @@ pub fn search_vector(code: &[Insn], vec: [u32; 4], include_flips: bool) -> Vecto
         counts,
         bypasses,
     }
+}
+
+/// Exhaustive single-fault search on one `(vec, E)` pair (993 * T runs when `include_flips = true`).
+pub fn search_vector(code: &[Insn], vec: [u32; 4], include_flips: bool) -> VectorSearchResult {
+    let (_, base_t) = run(code, vec, E, None, FUNCTIONAL_STEP_LIMIT);
+    search_vector_range(
+        code,
+        vec,
+        include_flips,
+        0,
+        base_t,
+        base_t,
+        MAX_BYPASSES_REPORTED,
+    )
 }
 
 fn vector_label(vec: [u32; 4]) -> &'static str {
@@ -206,4 +230,40 @@ pub fn check(source: &str, level: u8) -> Result<CheckResult, InputError> {
         bypasses,
         passed_level,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::programs::VULN;
+
+    #[test]
+    fn chunked_search_matches_full_search_exactly() {
+        let code = assemble(VULN).unwrap_or_else(|e| panic!("{}:{}", e.line, e.message));
+        let full = search_vector(&code, VEC_A, true);
+        let base_t = full.t;
+
+        let mut counts = OutcomeCounts::default();
+        let mut runs = 0_usize;
+        let mut skip = 0_usize;
+        let mut flip = 0_usize;
+        let mut bypasses = Vec::new();
+        let mut t = 0_usize;
+        while t < base_t {
+            let rem = MAX_BYPASSES_REPORTED.saturating_sub(bypasses.len());
+            let chunk = search_vector_range(&code, VEC_A, true, t, t + 8, base_t, rem);
+            runs += chunk.runs;
+            skip += chunk.skip_bypasses;
+            flip += chunk.flip_bypasses;
+            counts.merge(chunk.counts);
+            bypasses.extend(chunk.bypasses);
+            t += 8;
+        }
+
+        assert_eq!(runs, full.runs);
+        assert_eq!(counts, full.counts);
+        assert_eq!(skip, full.skip_bypasses);
+        assert_eq!(flip, full.flip_bypasses);
+        assert_eq!(bypasses, full.bypasses);
+    }
 }

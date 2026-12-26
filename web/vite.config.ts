@@ -17,6 +17,9 @@ export default defineConfig({
     assetsInlineLimit: 0,
     target: "es2022",
   },
+  worker: {
+    format: "es",
+  },
   server: {
     headers: {
       "Content-Security-Policy": CSP_HEADER,

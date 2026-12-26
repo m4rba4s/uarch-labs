@@ -15,7 +15,7 @@ pub use isa::{
     MAX_BYPASSES_REPORTED, MAX_INSTRUCTIONS, REJECT_MAGIC, VEC_A, VEC_B,
 };
 pub use programs::VULN;
-pub use verify::{check, functional_failures, search_vector};
+pub use verify::{check, functional_failures, search_vector, search_vector_range};
 pub use vm::{run, run_traced};
 
 #[cfg(test)]
