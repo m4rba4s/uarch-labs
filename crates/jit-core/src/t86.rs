@@ -706,6 +706,9 @@ pub fn execute(code: &[T86Insn], init_regs: [u64; 11]) -> Result<[u64; 11], Trap
                 }
                 let n = ((((t[usize::from(RDX)] as u32) as u64) << 32)
                     | ((t[usize::from(RAX)] as u32) as u64)) as i64;
+                if n == i64::MIN && d == -1 {
+                    return Err(Trap::De);
+                }
                 let q = n / d;
                 if q < (i32::MIN as i64) || q > (i32::MAX as i64) {
                     return Err(Trap::De);

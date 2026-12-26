@@ -8,8 +8,8 @@ use barrier_core::{
     check_level, explore, run_litmus_suite, solve_par, HighOp, LevelId, Model, DEFAULT_MAX_STATES,
 };
 use jit_core::{
-    check_rule, default_rules, mutant_rules, mutant_spec, verify_attack, JitExecOutcome,
-    LevelId as JitLevelId,
+    check_rule, default_rules, evaluate_program, mutant_rules, mutant_spec, parse_bpf,
+    verify_attack, JitExecOutcome, LevelId as JitLevelId, INIT as JIT_INIT,
 };
 use glitch_core::programs::{HARD, NAIVE, SHARED, VULN};
 use glitch_core::{
@@ -690,6 +690,179 @@ fn run_jit_oracle() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn parse_u64_hex_regs(val: &serde_json::Value) -> Option<[u64; 11]> {
+    let arr = val.as_array()?;
+    if arr.len() != 11 {
+        return None;
+    }
+    let mut out = [0_u64; 11];
+    for (i, item) in arr.iter().enumerate() {
+        let s = item.as_str()?;
+        let hex = s
+            .strip_prefix("0x")
+            .or_else(|| s.strip_prefix("0X"))
+            .unwrap_or(s);
+        out[i] = u64::from_str_radix(hex, 16).ok()?;
+    }
+    Some(out)
+}
+
+fn fmt_u64_hex_regs(regs: &[u64; 11]) -> Vec<String> {
+    regs.iter().map(|v| format!("0x{v:016x}")).collect()
+}
+
+fn run_jit_eval() -> ExitCode {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+    let good = default_rules();
+
+    for line_res in stdin.lock().lines() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("stdin read error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let resp = match serde_json::from_str::<serde_json::Value>(&line) {
+            Err(e) => serde_json::json!({"ok": false, "error": format!("invalid json: {e}")}),
+            Ok(req) => {
+                let src = req.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                let init_regs = match req.get("init_regs") {
+                    None | Some(serde_json::Value::Null) => Some(JIT_INIT),
+                    Some(v) => parse_u64_hex_regs(v),
+                };
+                let rules_opt = match req.get("level") {
+                    None | Some(serde_json::Value::Null) => Some(good.clone()),
+                    Some(v) => v
+                        .as_str()
+                        .and_then(JitLevelId::from_str_id)
+                        .map(mutant_rules),
+                };
+
+                match (init_regs, rules_opt) {
+                    (Some(regs), Some(rset)) => match parse_bpf(src) {
+                        Err(err) => serde_json::json!({
+                            "ok": false,
+                            "error": format!("line {}: {}", err.line, err.message)
+                        }),
+                        Ok(prog) => match evaluate_program(&prog, &rset, regs) {
+                            Err(err) => serde_json::json!({
+                                "ok": false,
+                                "error": format!("line {}: {}", err.line, err.message)
+                            }),
+                            Ok(rep) => {
+                                let jit_json = match rep.jit_outcome {
+                                    JitExecOutcome::Regs(r) => serde_json::json!({
+                                        "kind": "regs",
+                                        "value": fmt_u64_hex_regs(&r),
+                                    }),
+                                    JitExecOutcome::Trap(t) => serde_json::json!({
+                                        "kind": "trap",
+                                        "value": t,
+                                    }),
+                                };
+                                serde_json::json!({
+                                    "ok": true,
+                                    "interp": fmt_u64_hex_regs(&rep.interp_regs),
+                                    "jit": jit_json,
+                                })
+                            }
+                        },
+                    },
+                    _ => serde_json::json!({"ok": false, "error": "invalid jit-eval payload"}),
+                }
+            }
+        };
+
+        if writeln!(out, "{resp}").is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+    if out.flush().is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_jit_bench() -> ExitCode {
+    let good = default_rules();
+    let t0 = Instant::now();
+    let mut good_cases = 0_usize;
+    for key in good.keys() {
+        let res = match check_rule(key, &good, true) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("jit-bench good '{key}' error: {}", e.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        if res.failing != 0 {
+            eprintln!("jit-bench good '{key}' FAILED: {:?}", res.first_failure);
+            return ExitCode::FAILURE;
+        }
+        good_cases += res.total;
+    }
+    let good_secs = t0.elapsed().as_secs_f64();
+    let good_cps = if good_secs > 0.0 {
+        (good_cases as f64) / good_secs
+    } else {
+        0.0
+    };
+    let good_ok = good_cases == 1_793_040;
+    println!(
+        "{:<18} {:>9} {:>10.2} {:>14.0}  {}",
+        "JIT_GOOD_35_RULES",
+        good_cases,
+        good_secs * 1000.0,
+        good_cps,
+        if good_ok { "OK" } else { "MISMATCH" }
+    );
+
+    let tm = Instant::now();
+    let mut mut_cases = 0_usize;
+    let mut mut_failing = 0_usize;
+    for lvl in JitLevelId::ALL {
+        let spec = mutant_spec(lvl);
+        let rset = mutant_rules(lvl);
+        let res = match check_rule(spec.rule_key, &rset, false) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("jit-bench mutant '{}' error: {}", lvl.as_str(), e.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        mut_cases += res.total;
+        mut_failing += res.failing;
+    }
+    let mut_secs = tm.elapsed().as_secs_f64();
+    let mut_cps = if mut_secs > 0.0 {
+        (mut_cases as f64) / mut_secs
+    } else {
+        0.0
+    };
+    let mut_ok = mut_cases == 435_120 && mut_failing == 139_509;
+    println!(
+        "{:<18} {:>9} {:>10.2} {:>14.0}  fail={}  {}",
+        "JIT_MUTANTS_L1_L8",
+        mut_cases,
+        mut_secs * 1000.0,
+        mut_cps,
+        mut_failing,
+        if mut_ok { "OK" } else { "MISMATCH" }
+    );
+
+    if good_ok && mut_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -700,8 +873,10 @@ fn main() -> ExitCode {
         Some("barrier-eval") => run_barrier_eval(),
         Some("barrier-bench") => run_barrier_bench(),
         Some("jit") => run_jit_oracle(),
+        Some("jit-eval") => run_jit_eval(),
+        Some("jit-bench") => run_jit_bench(),
         Some(other) => {
-            eprintln!("unknown subcommand '{other}' (available: glitch | glitch-eval | glitch-bench | barrier | barrier-eval | barrier-bench | jit)");
+            eprintln!("unknown subcommand '{other}' (available: glitch | glitch-eval | glitch-bench | barrier | barrier-eval | barrier-bench | jit | jit-eval | jit-bench)");
             ExitCode::FAILURE
         }
         None => {
