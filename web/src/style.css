@@ -83,6 +83,18 @@ textarea {
   gap: 12px;
 }
 
+.portal-back {
+  display: inline-block;
+  margin-bottom: 6px;
+  font-size: 0.75rem;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.portal-back:hover {
+  text-decoration: underline;
+}
+
 .title {
   margin: 0 0 4px;
   font-size: 1.45rem;

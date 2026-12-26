@@ -137,5 +137,24 @@ assert.equal(badOp.ok, false);
 assert.match(badOp.error.message, /unknown T86 opcode/);
 checks++;
 
+// 7. Regression check for idiv32 i64::MIN / -1 Trap::De guard (no WASM panic)
+const idiv32Guard = call("jit", "fix_slice", {
+  level: "L7",
+  rule_lines: [
+    "movi64 rdx, 0x80000000",
+    "movi64 rax, 0",
+    "movi64 r10, -1",
+    "idiv32 r10",
+  ],
+  d_start: 0,
+  d_end: 1,
+  stop_first: true,
+});
+assert.equal(idiv32Guard.ok, true);
+assert.equal(idiv32Guard.data.failing, 1);
+assert.equal(idiv32Guard.data.first_failure.jit_outcome.kind, "trap");
+assert.equal(idiv32Guard.data.first_failure.jit_outcome.value, "DE");
+checks++;
+
 const totalMs = (performance.now() - t0).toFixed(2);
 console.log(`JIT WASM VERIFY PASSED: ${checks}/${checks} checks in ${totalMs} ms (wasm=${wasmBytes.length} bytes)`);

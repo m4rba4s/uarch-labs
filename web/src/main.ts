@@ -28,6 +28,11 @@ if (root) {
   const header = el("header", "header");
   const brandRow = el("div", "brand-row");
   const brandLeft = el("div");
+  if (window.location.pathname.startsWith("/labs/uarch")) {
+    const back = el("a", "portal-back mono", "← low-level-labs.org");
+    back.href = "/";
+    brandLeft.append(back);
+  }
   brandLeft.append(
     el("h1", "title", "uarch-labs"),
     el(

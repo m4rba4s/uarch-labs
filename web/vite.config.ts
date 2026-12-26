@@ -13,6 +13,7 @@ const CSP_HEADER = [
 ].join("; ");
 
 export default defineConfig({
+  base: "./",
   build: {
     assetsInlineLimit: 0,
     target: "es2022",
