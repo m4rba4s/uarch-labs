@@ -4,7 +4,9 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use barrier_core::{check_level, run_litmus_suite, solve_par, LevelId, Model, DEFAULT_MAX_STATES};
+use barrier_core::{
+    check_level, explore, run_litmus_suite, solve_par, HighOp, LevelId, Model, DEFAULT_MAX_STATES,
+};
 use glitch_core::programs::{HARD, NAIVE, SHARED, VULN};
 use glitch_core::{
     assemble, check, functional_failures, run, run_traced, search_vector, Fault,
@@ -441,6 +443,156 @@ fn run_barrier_oracle() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn run_barrier_eval() -> ExitCode {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+
+    for line_res in stdin.lock().lines() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("stdin read error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let resp = match serde_json::from_str::<serde_json::Value>(&line) {
+            Err(e) => serde_json::json!({"ok": false, "error": format!("invalid json: {e}")}),
+            Ok(req) => {
+                let model = req
+                    .get("model")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<Model>(v).ok());
+                let init = req.get("init").cloned().and_then(|v| {
+                    serde_json::from_value::<std::collections::BTreeMap<String, i32>>(v).ok()
+                });
+                let threads = req
+                    .get("threads")
+                    .cloned()
+                    .and_then(|v| serde_json::from_value::<Vec<Vec<HighOp>>>(v).ok());
+                let max_states = req
+                    .get("max_states")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| (v as usize).min(DEFAULT_MAX_STATES))
+                    .unwrap_or(DEFAULT_MAX_STATES);
+
+                match (model, init, threads) {
+                    (Some(m), Some(ini), Some(th)) => match explore(m, &th, &ini, max_states) {
+                        Err(err) => serde_json::json!({
+                            "ok": false,
+                            "error": format!("line {}: {}", err.line, err.message)
+                        }),
+                        Ok(exp) => {
+                            let mut canonical: Vec<serde_json::Value> = exp
+                                .outcomes
+                                .keys()
+                                .map(|o| {
+                                    let ab: Vec<bool> =
+                                        o.aborted[..exp.program.num_threads()].to_vec();
+                                    let mut regs: Vec<(usize, String, i32)> = o
+                                        .regs
+                                        .iter()
+                                        .filter_map(|&(slot, val)| {
+                                            exp.program
+                                                .reg_slot(slot)
+                                                .map(|(t, name)| (*t, name.clone(), val))
+                                        })
+                                        .collect();
+                                    regs.sort();
+                                    let mem: Vec<(String, i32)> = exp
+                                        .program
+                                        .addrs()
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(idx, addr)| (addr.clone(), o.mem[idx]))
+                                        .collect();
+                                    serde_json::json!({
+                                        "aborted": ab,
+                                        "regs": regs,
+                                        "mem": mem,
+                                    })
+                                })
+                                .collect();
+                            canonical.sort_by_key(|v| v.to_string());
+                            serde_json::json!({
+                                "ok": true,
+                                "states": exp.states_explored,
+                                "outcomes": exp.outcomes.len(),
+                                "truncated": exp.truncated,
+                                "canonical": canonical,
+                            })
+                        }
+                    },
+                    _ => serde_json::json!({"ok": false, "error": "invalid barrier-eval payload"}),
+                }
+            }
+        };
+
+        if writeln!(out, "{resp}").is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+    if out.flush().is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_barrier_bench() -> ExitCode {
+    let iters = 100_usize;
+    let t0 = Instant::now();
+    let mut total_states = 0_usize;
+    for _ in 0..iters {
+        match check_level(Model::Weak, LevelId::Seqlock, None, DEFAULT_MAX_STATES) {
+            Ok(res) => {
+                if res.states_explored != 1050 || !res.violated {
+                    eprintln!("unexpected SEQLOCK result during benchmark");
+                    return ExitCode::FAILURE;
+                }
+                total_states += res.states_explored;
+            }
+            Err(e) => {
+                eprintln!("bench error: {}", e.message);
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let bfs_secs = t0.elapsed().as_secs_f64();
+    let sps = if bfs_secs > 0.0 {
+        (total_states as f64) / bfs_secs
+    } else {
+        0.0
+    };
+    println!(
+        "{:<18} {:>8} {:>10.2} {:>14.0}  OK",
+        "SEQLOCK_WEAK_x100",
+        total_states,
+        bfs_secs * 1000.0,
+        sps
+    );
+
+    let tp = Instant::now();
+    let (best, sols) = solve_par(LevelId::Seqlock, Model::Weak, 14);
+    let par_ms = tp.elapsed().as_secs_f64() * 1000.0;
+    let ok = best == Some(10) && sols.len() == 1;
+    println!(
+        "{:<18} {:>8} {:>10.2} {:>14}  {}",
+        "SEQLOCK_PAR_SOLVE",
+        sols.len(),
+        par_ms,
+        format!("PAR={}", best.map_or(0, |v| v)),
+        if ok { "OK" } else { "MISMATCH" }
+    );
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -448,8 +600,10 @@ fn main() -> ExitCode {
         Some("glitch-eval") => run_glitch_eval(),
         Some("glitch-bench") => run_glitch_bench(),
         Some("barrier") => run_barrier_oracle(),
+        Some("barrier-eval") => run_barrier_eval(),
+        Some("barrier-bench") => run_barrier_bench(),
         Some(other) => {
-            eprintln!("unknown subcommand '{other}' (available: glitch | glitch-eval | glitch-bench | barrier | jit)");
+            eprintln!("unknown subcommand '{other}' (available: glitch | glitch-eval | glitch-bench | barrier | barrier-eval | barrier-bench | jit)");
             ExitCode::FAILURE
         }
         None => {

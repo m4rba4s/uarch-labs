@@ -250,6 +250,18 @@ impl CompiledProgram {
         })
     }
 
+    pub fn num_threads(&self) -> usize {
+        self.num_threads
+    }
+
+    pub fn addrs(&self) -> &[String] {
+        &self.addrs
+    }
+
+    pub fn reg_slot(&self, slot: u8) -> Option<&(usize, String)> {
+        self.reg_slots.get(usize::from(slot))
+    }
+
     pub fn reg_val(&self, outcome: &CanonicalOutcome, thread: usize, reg: &str) -> Option<i32> {
         let slot = self.reg_index.get(&(thread, reg.to_owned())).copied()?;
         outcome

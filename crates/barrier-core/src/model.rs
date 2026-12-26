@@ -379,39 +379,25 @@ pub(crate) fn ordered(model: Model, i: &CompiledOp, j: &CompiledOp) -> bool {
                 return true;
             }
             if let CompiledOp::Fence(fi) = i {
-                match fi {
-                    FenceKind::Sy => return true,
+                return match fi {
+                    FenceKind::Sy => true,
                     FenceKind::St => {
-                        if matches!(j, CompiledOp::Store { .. } | CompiledOp::Fence(FenceKind::Sy)) {
-                            return true;
-                        }
+                        matches!(j, CompiledOp::Store { .. } | CompiledOp::Fence(FenceKind::Sy))
                     }
-                    FenceKind::Ld => {
-                        if matches!(
-                            j,
-                            CompiledOp::Load { .. }
-                                | CompiledOp::Store { .. }
-                                | CompiledOp::Fence(FenceKind::Sy)
-                        ) {
-                            return true;
-                        }
-                    }
-                }
+                    FenceKind::Ld => matches!(
+                        j,
+                        CompiledOp::Load { .. }
+                            | CompiledOp::Store { .. }
+                            | CompiledOp::Fence(FenceKind::Sy)
+                    ),
+                };
             }
             if let CompiledOp::Fence(fj) = j {
-                match fj {
-                    FenceKind::Sy => return true,
-                    FenceKind::St => {
-                        if matches!(i, CompiledOp::Store { .. }) {
-                            return true;
-                        }
-                    }
-                    FenceKind::Ld => {
-                        if matches!(i, CompiledOp::Load { .. }) {
-                            return true;
-                        }
-                    }
-                }
+                return match fj {
+                    FenceKind::Sy => true,
+                    FenceKind::St => matches!(i, CompiledOp::Store { .. }),
+                    FenceKind::Ld => matches!(i, CompiledOp::Load { .. }),
+                };
             }
             if matches!(i, CompiledOp::Load { acq: true, .. }) {
                 return true;
