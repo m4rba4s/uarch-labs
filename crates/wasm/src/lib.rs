@@ -461,4 +461,68 @@ mod tests {
         assert_eq!(skip, 2);
         assert_eq!(flip, 11);
     }
+
+    #[test]
+    fn fuzz_wasm_dispatch_5000_malformed_envelopes_no_panic() {
+        let mut seed: u64 = 0x5EED_F00D_1234_5678;
+        let mut next = || -> u64 {
+            seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = seed;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+
+        let labs = ["system", "glitch", "barrier", "jit", "", "unknown"];
+        let ops = [
+            "ping",
+            "vuln",
+            "assemble",
+            "run",
+            "check",
+            "check_prep",
+            "check_slice",
+            "bogus",
+            "",
+        ];
+        let bad_payloads = [
+            serde_json::json!(null),
+            serde_json::json!([]),
+            serde_json::json!(123),
+            serde_json::json!("str"),
+            serde_json::json!({"source": 42}),
+            serde_json::json!({"source": "bad\nop"}),
+            serde_json::json!({"source": "nop\necall", "vector": "Z"}),
+            serde_json::json!({"source": "nop\necall", "vector": [1, 2]}),
+            serde_json::json!({"source": "nop\necall", "vector": "A", "fault": {"kind": "skip", "t": -1}}),
+            serde_json::json!({"source": "nop\necall", "vector": "A", "fault": {"kind": "flip", "t": 0, "reg": 999, "bit": 999}}),
+            serde_json::json!({"source": "nop\necall", "level": 0}),
+            serde_json::json!({"source": "nop\necall", "level": 99}),
+            serde_json::json!({"source": "nop\necall", "vector": "A", "include_flips": false, "base_t": 99999999, "t_start": 50, "t_end": 10, "max_bypasses": 99999}),
+        ];
+
+        for i in 0..5_000 {
+            let input = if i % 4 == 0 {
+                // Raw malformed JSON string
+                let len = (next() as usize) % 128;
+                const CH: &[char] = &['{', '}', '[', ']', '"', ':', ',', '\\', '0', 'x', 'a', '\n', '\0', 'é'];
+                let mut s = String::with_capacity(len);
+                for _ in 0..len {
+                    s.push(CH[(next() as usize) % CH.len()]);
+                }
+                s
+            } else {
+                let id = next();
+                let lab = labs[(next() as usize) % labs.len()];
+                let op = ops[(next() as usize) % ops.len()];
+                let payload = &bad_payloads[(next() as usize) % bad_payloads.len()];
+                serde_json::json!({"id": id, "lab": lab, "op": op, "payload": payload}).to_string()
+            };
+
+            let out = dispatch_inner(&input);
+            let parsed: Value = serde_json::from_str(&out)
+                .unwrap_or_else(|e| panic!("dispatch returned invalid json '{out}': {e}"));
+            assert!(parsed["ok"].is_boolean(), "missing boolean 'ok' in '{out}'");
+        }
+    }
 }

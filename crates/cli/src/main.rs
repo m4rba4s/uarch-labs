@@ -1,9 +1,14 @@
 //! CLI runner for uarch-labs oracle verification.
 
+use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use glitch_core::programs::{HARD, NAIVE, SHARED, VULN};
-use glitch_core::{assemble, functional_failures, search_vector, VEC_A, VEC_B};
+use glitch_core::{
+    assemble, check, functional_failures, run, run_traced, search_vector, Fault,
+    FUNCTIONAL_STEP_LIMIT, VEC_A, VEC_B,
+};
 
 struct Expected {
     name: &'static str,
@@ -200,12 +205,142 @@ fn run_glitch_oracle() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn parse_u32_vec4(val: &serde_json::Value) -> Option<[u32; 4]> {
+    let arr = val.as_array()?;
+    if arr.len() != 4 {
+        return None;
+    }
+    let mut out = [0_u32; 4];
+    for (i, item) in arr.iter().enumerate() {
+        out[i] = u32::try_from(item.as_u64()?).ok()?;
+    }
+    Some(out)
+}
+
+fn run_glitch_eval() -> ExitCode {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+
+    for line_res in stdin.lock().lines() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("stdin read error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let resp = match serde_json::from_str::<serde_json::Value>(&line) {
+            Err(e) => serde_json::json!({"ok": false, "error": format!("invalid json: {e}")}),
+            Ok(req) => {
+                let src = req.get("source").and_then(|v| v.as_str()).unwrap_or("");
+                let computed = req.get("computed").and_then(parse_u32_vec4);
+                let expected = req.get("expected").and_then(parse_u32_vec4);
+                let limit = req
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize)
+                    .unwrap_or(FUNCTIONAL_STEP_LIMIT);
+                let fault: Result<Option<Fault>, serde_json::Error> = match req.get("fault") {
+                    None | Some(serde_json::Value::Null) => Ok(None),
+                    Some(fv) => serde_json::from_value::<Fault>(fv.clone()).map(Some),
+                };
+
+                match (computed, expected, fault) {
+                    (Some(c), Some(e), Ok(f)) => match assemble(src) {
+                        Err(err) => serde_json::json!({
+                            "ok": false,
+                            "error": format!("line {}: {}", err.line, err.message)
+                        }),
+                        Ok(code) => {
+                            let (fast_out, fast_steps) = run(&code, c, e, f, limit);
+                            let tr = run_traced(&code, c, e, f, limit);
+                            if (fast_out, fast_steps) != (tr.outcome, tr.steps) {
+                                serde_json::json!({
+                                    "ok": false,
+                                    "error": format!(
+                                        "run/run_traced mismatch: ({fast_out:?}, {fast_steps}) vs ({:?}, {})",
+                                        tr.outcome, tr.steps
+                                    )
+                                })
+                            } else {
+                                serde_json::json!({
+                                    "ok": true,
+                                    "size": code.len(),
+                                    "outcome": fast_out,
+                                    "steps": fast_steps
+                                })
+                            }
+                        }
+                    },
+                    _ => serde_json::json!({"ok": false, "error": "invalid eval payload"}),
+                }
+            }
+        };
+
+        if writeln!(out, "{resp}").is_err() {
+            return ExitCode::FAILURE;
+        }
+    }
+    if out.flush().is_err() {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_glitch_bench() -> ExitCode {
+    let cases = [
+        ("VULN_L3", VULN, 83_412_usize, 9_usize, 644_usize),
+        ("HARD_L3", HARD, 45_678_usize, 0_usize, 0_usize),
+    ];
+
+    println!("{:<10} {:>8} {:>10} {:>14}  STATUS", "CASE", "RUNS", "TIME_MS", "RUNS_PER_SEC");
+    for (name, src, exp_runs, exp_skip, exp_flip) in cases {
+        let t0 = Instant::now();
+        let res = match check(src, 3) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{name} check failed: {}:{}", e.line, e.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        let elapsed = t0.elapsed();
+        let secs = elapsed.as_secs_f64();
+        let rps = if secs > 0.0 {
+            (res.runs as f64) / secs
+        } else {
+            0.0
+        };
+        let ok = res.passed_functional
+            && res.runs == exp_runs
+            && res.skip_bypasses == exp_skip
+            && res.flip_bypasses == exp_flip;
+        println!(
+            "{:<10} {:>8} {:>10.2} {:>14.0}  {}",
+            name,
+            res.runs,
+            secs * 1000.0,
+            rps,
+            if ok { "OK" } else { "MISMATCH" }
+        );
+        if !ok {
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("glitch") => run_glitch_oracle(),
+        Some("glitch-eval") => run_glitch_eval(),
+        Some("glitch-bench") => run_glitch_bench(),
         Some(other) => {
-            eprintln!("unknown subcommand '{other}' (available: glitch | barrier | jit)");
+            eprintln!("unknown subcommand '{other}' (available: glitch | glitch-eval | glitch-bench | barrier | jit)");
             ExitCode::FAILURE
         }
         None => {

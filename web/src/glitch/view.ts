@@ -365,7 +365,7 @@ export function createGlitchArena(client: LabWorkerClient): HTMLElement {
       "I-type: addi, andi, ori, xori, slti, sltiu, slli, srli, srai, lui | " +
       "Mem: lw/sw rd, imm(rs1) (aligned 0x2000..0x2FFC) | " +
       "Branch: beq, bne, blt, bge, bltu, bgeu, beqz, bnez | " +
-      "Pseudo: li, mv, nop, j, jal, jalr, ret, ecall | " +
+      "Jumps/Sys: jal, jalr, ecall | Pseudo: li, mv, nop, j, beqz, bnez | " +
       "Contract: computed @ 0x2000 (4 words), expected @ 0x2010 (4 words), sp=0x3000. " +
       "End with ecall with a0=BOOT_MAGIC (0x3CA5965A) or a0=REJECT_MAGIC (0xC35A69A5). " +
       "Score minimizes dynamic steps on E, then static expanded instructions.",
