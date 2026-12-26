@@ -165,6 +165,72 @@ function runChunkedGlitchCheck(
   };
 }
 
+interface JitFixSliceData {
+  level: string;
+  rule_key: string;
+  total: number;
+  failing: number;
+  passed: boolean;
+  first_failure: unknown;
+}
+
+function runChunkedJitFix(
+  id: number,
+  payload: { level?: string; rule_lines?: string[] },
+): WorkerResponse<JitFixSliceData> {
+  const level = typeof payload.level === "string" ? payload.level : "";
+  const rule_lines = Array.isArray(payload.rule_lines) ? payload.rule_lines : [];
+
+  const valResp = callWasm<{ level: string; rule_key: string; total_slices: number }>(
+    id,
+    "jit",
+    "fix_validate",
+    { level, rule_lines },
+  );
+  if (!valResp.ok || !valResp.data) {
+    return valResp as unknown as WorkerResponse<JitFixSliceData>;
+  }
+
+  let total = 0;
+  let failing = 0;
+  let firstFailure: unknown = null;
+  const totalDst = 10;
+
+  for (let dStart = 0; dStart < totalDst; dStart += 2) {
+    const dEnd = Math.min(totalDst, dStart + 2);
+    const sliceResp = callWasm<JitFixSliceData>(id, "jit", "fix_slice", {
+      level,
+      rule_lines,
+      d_start: dStart,
+      d_end: dEnd,
+      stop_first: false,
+    });
+    if (!sliceResp.ok || !sliceResp.data) {
+      return sliceResp;
+    }
+    total += sliceResp.data.total;
+    failing += sliceResp.data.failing;
+    if (firstFailure === null && sliceResp.data.first_failure !== null) {
+      firstFailure = sliceResp.data.first_failure;
+    }
+    const prog: WorkerProgress = { id, done: dEnd, total: totalDst };
+    ctx.postMessage(prog);
+  }
+
+  return {
+    id,
+    ok: true,
+    data: {
+      level: valResp.data.level,
+      rule_key: valResp.data.rule_key,
+      total,
+      failing,
+      passed: failing === 0,
+      first_failure: firstFailure,
+    },
+  };
+}
+
 ctx.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
   const req = event.data;
   void (async () => {
@@ -174,6 +240,14 @@ ctx.addEventListener("message", (event: MessageEvent<WorkerRequest>) => {
         const resp = runChunkedGlitchCheck(
           req.id,
           (req.payload ?? {}) as { source?: string; level?: number },
+        );
+        ctx.postMessage(resp);
+        return;
+      }
+      if (req.lab === "jit" && req.op === "fix") {
+        const resp = runChunkedJitFix(
+          req.id,
+          (req.payload ?? {}) as { level?: string; rule_lines?: string[] },
         );
         ctx.postMessage(resp);
         return;

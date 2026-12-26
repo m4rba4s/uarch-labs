@@ -28,12 +28,17 @@ if grep -qa "li s2, 0x2000" web/src/wasm-pkg/uarch_wasm_bg.wasm; then
   echo "[build-wasm] SECURITY ERROR: oracle HARD program leaked into WASM binary!" >&2
   exit 1
 fi
-for sym in solve_par enumerate_thread_variants; do
+for sym in \
+  solve_par \
+  enumerate_thread_variants \
+  "mov32 r0, -2147483648; arsh32 r0, 1" \
+  "lddw r0, 0x8000000000000000; mov r1, -1; sdiv r0, r1" \
+  "mov r3, 99; mov r0, 10"; do
   if grep -qa "${sym}" web/src/wasm-pkg/uarch_wasm_bg.wasm; then
-    echo "[build-wasm] SECURITY ERROR: oracle solver symbol '${sym}' leaked into WASM binary!" >&2
+    echo "[build-wasm] SECURITY ERROR: oracle secret '${sym}' leaked into WASM binary!" >&2
     exit 1
   fi
 done
 
 WASM_BYTES="$(stat -c '%s' web/src/wasm-pkg/uarch_wasm_bg.wasm)"
-echo "[build-wasm] OK: web/src/wasm-pkg/uarch_wasm_bg.wasm (${WASM_BYTES} bytes, HARD/solve_par absent, version=${CLI_VER})"
+echo "[build-wasm] OK: web/src/wasm-pkg/uarch_wasm_bg.wasm (${WASM_BYTES} bytes, HARD/solve_par/witnesses absent, version=${CLI_VER})"

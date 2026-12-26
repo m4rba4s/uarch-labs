@@ -13,6 +13,11 @@ use glitch_core::{
     FunctionalFailure, InputError, BOOT_MAGIC, E, FUNCTIONAL_STEP_LIMIT, REJECT_MAGIC, VEC_A,
     VEC_B, VULN,
 };
+use jit_core::{
+    mutant_spec, t86::MAX_RULE_LINES, validate_rule, verify_attack, verify_fix_range,
+    InputError as JitInputError, JitExecOutcome, LevelId as JitLevelId, MutantSpec, OutcomeReport,
+    RuleFailure, BPF2T, INIT as JIT_INIT, MAX_BPF_INSNS, TNAMES,
+};
 
 #[derive(Debug, Deserialize)]
 struct Request {
@@ -29,6 +34,7 @@ enum ErrorValue {
     Message(String),
     Input(InputError),
     BarrierInput(BarrierInputError),
+    JitInput(JitInputError),
 }
 
 #[derive(Debug, Serialize)]
@@ -233,6 +239,287 @@ fn handle_barrier(id: u64, op: &str, payload: Value) -> String {
     }
 }
 
+fn hex64(v: u64) -> String {
+    format!("0x{v:016x}")
+}
+
+fn hex_regs(regs: [u64; 11]) -> [String; 11] {
+    std::array::from_fn(|i| hex64(regs[i]))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+enum JitOutcomeWire {
+    Regs(Box<[String; 11]>),
+    Trap(String),
+}
+
+impl From<JitExecOutcome> for JitOutcomeWire {
+    fn from(o: JitExecOutcome) -> Self {
+        match o {
+            JitExecOutcome::Regs(r) => Self::Regs(Box::new(hex_regs(r))),
+            JitExecOutcome::Trap(t) => Self::Trap(t),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct OutcomeReportWire {
+    interp_regs: [String; 11],
+    jit_outcome: JitOutcomeWire,
+    diverged: bool,
+    diff_regs: Vec<u8>,
+    t86_disasm: Vec<String>,
+}
+
+impl From<OutcomeReport> for OutcomeReportWire {
+    fn from(r: OutcomeReport) -> Self {
+        Self {
+            interp_regs: hex_regs(r.interp_regs),
+            jit_outcome: r.jit_outcome.into(),
+            diverged: r.diverged,
+            diff_regs: r.diff_regs,
+            t86_disasm: r.t86_disasm,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct AttackReportWire {
+    level: JitLevelId,
+    rule_key: String,
+    bpf_insns: Vec<String>,
+    good_report: OutcomeReportWire,
+    mutant_report: OutcomeReportWire,
+    passed: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct RuleFailureWire {
+    bpf_text: String,
+    init_regs: [String; 11],
+    interp_regs: [String; 11],
+    jit_outcome: JitOutcomeWire,
+    diff_regs: Vec<u8>,
+}
+
+impl From<RuleFailure> for RuleFailureWire {
+    fn from(f: RuleFailure) -> Self {
+        Self {
+            bpf_text: f.bpf_text,
+            init_regs: hex_regs(f.init_regs),
+            interp_regs: hex_regs(f.interp_regs),
+            jit_outcome: f.jit_outcome.into(),
+            diff_regs: f.diff_regs,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct FixSliceWire {
+    level: JitLevelId,
+    rule_key: String,
+    total: usize,
+    failing: usize,
+    passed: bool,
+    first_failure: Option<RuleFailureWire>,
+}
+
+#[derive(Debug, Serialize)]
+struct RegMapEntry {
+    bpf: String,
+    t86: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+struct JitLevelsData {
+    levels: Vec<MutantSpec>,
+    init_regs: [String; 11],
+    reg_map: Vec<RegMapEntry>,
+    max_bpf_insns: usize,
+    max_rule_lines: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct JitAttackPayload {
+    level: String,
+    source: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct JitFixValidatePayload {
+    level: String,
+    rule_lines: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct JitFixValidateData {
+    level: JitLevelId,
+    rule_key: &'static str,
+    total_slices: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct JitFixSlicePayload {
+    level: String,
+    rule_lines: Vec<String>,
+    d_start: usize,
+    d_end: usize,
+    #[serde(default)]
+    stop_first: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct JitFixFullPayload {
+    level: String,
+    rule_lines: Vec<String>,
+    #[serde(default)]
+    stop_first: bool,
+}
+
+fn err_jit_input(id: u64, err: JitInputError) -> String {
+    let resp: Response<()> = Response {
+        id,
+        ok: false,
+        data: None,
+        error: Some(ErrorValue::JitInput(err)),
+    };
+    serde_json::to_string(&resp)
+        .unwrap_or_else(|_| r#"{"id":0,"ok":false,"error":"serialization failed"}"#.to_string())
+}
+
+fn parse_jit_level(id: u64, raw: &str) -> Result<JitLevelId, String> {
+    JitLevelId::from_str_id(raw).ok_or_else(|| {
+        err_jit_input(
+            id,
+            JitInputError::new(
+                1,
+                format!("unknown JIT Liar level '{raw}'; expected L1..L8"),
+            ),
+        )
+    })
+}
+
+fn handle_jit(id: u64, op: &str, payload: Value) -> String {
+    match op {
+        "levels" => {
+            let reg_map = BPF2T
+                .iter()
+                .enumerate()
+                .map(|(i, &ti)| RegMapEntry {
+                    bpf: format!("r{i}"),
+                    t86: TNAMES.get(usize::from(ti)).copied().unwrap_or("?"),
+                })
+                .collect();
+            ok_resp(
+                id,
+                JitLevelsData {
+                    levels: JitLevelId::ALL.into_iter().map(mutant_spec).collect(),
+                    init_regs: hex_regs(JIT_INIT),
+                    reg_map,
+                    max_bpf_insns: MAX_BPF_INSNS,
+                    max_rule_lines: MAX_RULE_LINES,
+                },
+            )
+        }
+        "attack" => {
+            let p: JitAttackPayload = match serde_json::from_value(payload) {
+                Ok(v) => v,
+                Err(e) => return err_msg(id, format!("invalid payload: {e}")),
+            };
+            let level = match parse_jit_level(id, &p.level) {
+                Ok(l) => l,
+                Err(resp) => return resp,
+            };
+            match verify_attack(level, &p.source) {
+                Ok(rep) => ok_resp(
+                    id,
+                    AttackReportWire {
+                        level: rep.level,
+                        rule_key: rep.rule_key,
+                        bpf_insns: rep.bpf_insns,
+                        good_report: rep.good_report.into(),
+                        mutant_report: rep.mutant_report.into(),
+                        passed: rep.passed,
+                    },
+                ),
+                Err(e) => err_jit_input(id, e),
+            }
+        }
+        "fix_validate" => {
+            let p: JitFixValidatePayload = match serde_json::from_value(payload) {
+                Ok(v) => v,
+                Err(e) => return err_msg(id, format!("invalid payload: {e}")),
+            };
+            let level = match parse_jit_level(id, &p.level) {
+                Ok(l) => l,
+                Err(resp) => return resp,
+            };
+            let spec = mutant_spec(level);
+            match validate_rule(spec.rule_key, &p.rule_lines) {
+                Ok(()) => ok_resp(
+                    id,
+                    JitFixValidateData {
+                        level,
+                        rule_key: spec.rule_key,
+                        total_slices: 10,
+                    },
+                ),
+                Err(e) => err_jit_input(id, e),
+            }
+        }
+        "fix_slice" => {
+            let p: JitFixSlicePayload = match serde_json::from_value(payload) {
+                Ok(v) => v,
+                Err(e) => return err_msg(id, format!("invalid payload: {e}")),
+            };
+            let level = match parse_jit_level(id, &p.level) {
+                Ok(l) => l,
+                Err(resp) => return resp,
+            };
+            match verify_fix_range(level, &p.rule_lines, p.d_start, p.d_end, p.stop_first) {
+                Ok(res) => ok_resp(
+                    id,
+                    FixSliceWire {
+                        level,
+                        rule_key: res.rule_key,
+                        total: res.total,
+                        failing: res.failing,
+                        passed: res.failing == 0,
+                        first_failure: res.first_failure.map(Into::into),
+                    },
+                ),
+                Err(e) => err_jit_input(id, e),
+            }
+        }
+        "fix" => {
+            let p: JitFixFullPayload = match serde_json::from_value(payload) {
+                Ok(v) => v,
+                Err(e) => return err_msg(id, format!("invalid payload: {e}")),
+            };
+            let level = match parse_jit_level(id, &p.level) {
+                Ok(l) => l,
+                Err(resp) => return resp,
+            };
+            match verify_fix_range(level, &p.rule_lines, 0, 10, p.stop_first) {
+                Ok(res) => ok_resp(
+                    id,
+                    FixSliceWire {
+                        level,
+                        rule_key: res.rule_key,
+                        total: res.total,
+                        failing: res.failing,
+                        passed: res.failing == 0,
+                        first_failure: res.first_failure.map(Into::into),
+                    },
+                ),
+                Err(e) => err_jit_input(id, e),
+            }
+        }
+        _ => err_msg(id, format!("not implemented: jit:{op}")),
+    }
+}
+
 fn err_input(id: u64, err: InputError) -> String {
     let resp: Response<()> = Response {
         id,
@@ -424,6 +711,7 @@ fn dispatch_inner(req_json: &str) -> String {
         ),
         ("glitch", op) => handle_glitch(req.id, op, req.payload),
         ("barrier", op) => handle_barrier(req.id, op, req.payload),
+        ("jit", op) => handle_jit(req.id, op, req.payload),
         _ => err_msg(req.id, format!("not implemented: {}:{}", req.lab, req.op)),
     }
 }
@@ -460,12 +748,84 @@ mod tests {
 
     #[test]
     fn unknown_op_returns_error() {
-        let v = call(serde_json::json!({"id":2,"lab":"jit","op":"check","payload":{}}));
+        let v = call(serde_json::json!({"id":2,"lab":"jit","op":"bogus","payload":{}}));
         assert_eq!(v["id"], 2);
         assert_eq!(v["ok"], false);
         let v2 = call(serde_json::json!({"id":3,"lab":"barrier","op":"bogus","payload":{}}));
         assert_eq!(v2["id"], 3);
         assert_eq!(v2["ok"], false);
+    }
+
+    #[test]
+    fn jit_levels_attack_fix_and_static_validation() {
+        let lv = call(serde_json::json!({"id":40,"lab":"jit","op":"levels","payload":{}}));
+        assert_eq!(lv["ok"], true);
+        assert_eq!(lv["data"]["levels"].as_array().map(Vec::len), Some(8));
+        assert_eq!(lv["data"]["init_regs"].as_array().map(Vec::len), Some(11));
+        assert_eq!(lv["data"]["reg_map"].as_array().map(Vec::len), Some(11));
+
+        let a1 = call(serde_json::json!({
+            "id": 41, "lab": "jit", "op": "attack",
+            "payload": { "level": "L1", "source": "mov32 r0, -1" }
+        }));
+        assert_eq!(a1["ok"], true);
+        assert_eq!(a1["data"]["passed"], true);
+        assert_eq!(a1["data"]["mutant_report"]["interp_regs"][0], "0x00000000ffffffff");
+        assert_eq!(a1["data"]["mutant_report"]["jit_outcome"]["value"][0], "0xffffffffffffffff");
+
+        let a8 = call(serde_json::json!({
+            "id": 42, "lab": "jit", "op": "attack",
+            "payload": { "level": "L8", "source": "lddw r0, 0x8000000000000000; mov r1, -1; sdiv r0, r1" }
+        }));
+        assert_eq!(a8["ok"], true);
+        assert_eq!(a8["data"]["passed"], true);
+        assert_eq!(a8["data"]["mutant_report"]["interp_regs"][0], "0x8000000000000000");
+        assert_eq!(a8["data"]["mutant_report"]["jit_outcome"]["kind"], "trap");
+        assert_eq!(a8["data"]["mutant_report"]["jit_outcome"]["value"], "DE");
+
+        let bad_r10 = call(serde_json::json!({
+            "id": 43, "lab": "jit", "op": "attack",
+            "payload": { "level": "L1", "source": "mov r10, 1" }
+        }));
+        assert_eq!(bad_r10["ok"], false);
+        assert_eq!(bad_r10["error"]["line"], 1);
+
+        let bad_loop = call(serde_json::json!({
+            "id": 44, "lab": "jit", "op": "fix_validate",
+            "payload": { "level": "L1", "rule_lines": ["L:", "jmp L"] }
+        }));
+        assert_eq!(bad_loop["ok"], false);
+        assert!(bad_loop["error"]["message"].as_str().unwrap_or("").contains("forward-only"));
+
+        let f1 = call(serde_json::json!({
+            "id": 45, "lab": "jit", "op": "fix",
+            "payload": { "level": "L1", "rule_lines": ["mov32 {dst}, {src}"] }
+        }));
+        assert_eq!(f1["ok"], true);
+        assert_eq!(f1["data"]["passed"], true);
+        assert_eq!(f1["data"]["total"], 54_720);
+        assert_eq!(f1["data"]["failing"], 0);
+
+        let l8_body = mutant_spec(JitLevelId::L8).mutated_body;
+        let mut total = 0_u64;
+        let mut failing = 0_u64;
+        for d_start in (0..10).step_by(2) {
+            let sl = call(serde_json::json!({
+                "id": 46, "lab": "jit", "op": "fix_slice",
+                "payload": {
+                    "level": "L8",
+                    "rule_lines": l8_body,
+                    "d_start": d_start,
+                    "d_end": d_start + 2,
+                    "stop_first": false
+                }
+            }));
+            assert_eq!(sl["ok"], true);
+            total += sl["data"]["total"].as_u64().unwrap_or(0);
+            failing += sl["data"]["failing"].as_u64().unwrap_or(0);
+        }
+        assert_eq!(total, 54_720);
+        assert_eq!(failing, 100);
     }
 
     #[test]
@@ -702,6 +1062,10 @@ mod tests {
             "check_slice",
             "levels",
             "litmus",
+            "attack",
+            "fix_validate",
+            "fix_slice",
+            "fix",
             "bogus",
             "",
         ];
@@ -725,6 +1089,10 @@ mod tests {
             serde_json::json!({"level": "MP", "model": "WEAK", "annotations": [{"fences": {"99": "sy"}, "acq_rel": [99]}]}),
             serde_json::json!({"level": "SEQLOCK", "model": "WEAK", "max_states": 0}),
             serde_json::json!({"level": "MP", "model": "SC", "max_states": 999999999}),
+            serde_json::json!({"level": "L99", "source": "mov r0, 1"}),
+            serde_json::json!({"level": "L1", "source": "mov r10, 1"}),
+            serde_json::json!({"level": "L1", "rule_lines": ["L:", "jmp L"]}),
+            serde_json::json!({"level": "L1", "rule_lines": ["mov64 rax, rax"], "d_start": 20, "d_end": 100}),
         ];
 
         for i in 0..5_000 {
