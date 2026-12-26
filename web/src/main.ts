@@ -23,16 +23,61 @@ function labFromHash(hash: string): ActiveLab {
   return "glitch";
 }
 
+function createSuiteBar(): HTMLElement {
+  const bar = el("div", "suite-bar");
+
+  const brand = el("a", "suite-brand");
+  brand.href = "/";
+  brand.title = "Return to Home";
+  brand.append(
+    el("span", "suite-brand-name", "LOW-LEVEL-LABS.ORG"),
+    el("span", "suite-hex", "6D 65 6C 74 69 6E 67 5F 72 65 61 6C 69 74 79"),
+  );
+
+  const nav = el("nav", "suite-links");
+  nav.setAttribute("aria-label", "Low-Level Labs Suite");
+
+  const items: Array<{ label: string; href?: string; active?: boolean }> = [
+    { label: "Audit Engine", href: "/" },
+    { label: "ASLR Lab", href: "/labs/aslr/" },
+    { label: "KASLR Lab", href: "/labs/kaslr/" },
+    { label: "eBPF & XDP Lab", href: "/labs/ebpf/" },
+    { label: "Firmware Lab", href: "/labs/fwlab/" },
+    { label: "• uArch & JIT", active: true },
+    { label: "Research", href: "/research/" },
+    { label: "Writeup", href: "/writeups/tls-serverhello/" },
+  ];
+
+  for (const item of items) {
+    if (item.active) {
+      const span = el("span", "suite-link active", item.label);
+      span.setAttribute("aria-current", "page");
+      nav.append(span);
+    } else {
+      const link = el("a", "suite-link", item.label);
+      link.href = item.href ?? "/";
+      nav.append(link);
+    }
+  }
+
+  const author = el("a", "suite-author");
+  author.href = "/#contact";
+  author.title = "Contact & Author Profile";
+  author.append(document.createTextNode("by "), el("strong", undefined, "the 0utspoken"));
+
+  bar.append(brand, nav, author);
+  return bar;
+}
+
 const root = document.getElementById("app");
 if (root) {
+  if (window.location.pathname.startsWith("/labs/uarch")) {
+    root.append(createSuiteBar());
+  }
+
   const header = el("header", "header");
   const brandRow = el("div", "brand-row");
   const brandLeft = el("div");
-  if (window.location.pathname.startsWith("/labs/uarch")) {
-    const back = el("a", "portal-back mono", "← low-level-labs.org");
-    back.href = "/";
-    brandLeft.append(back);
-  }
   brandLeft.append(
     el("h1", "title", "uarch-labs"),
     el(
