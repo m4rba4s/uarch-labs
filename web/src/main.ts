@@ -60,12 +60,7 @@ function createSuiteBar(): HTMLElement {
     }
   }
 
-  const author = el("a", "suite-author");
-  author.href = "/#contact";
-  author.title = "Contact & Author Profile";
-  author.append(document.createTextNode("by "), el("strong", undefined, "the 0utspoken"));
-
-  bar.append(brand, nav, author);
+  bar.append(brand, nav);
   return bar;
 }
 
