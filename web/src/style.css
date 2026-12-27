@@ -5,7 +5,7 @@
   --border: #223047;
   --border-hi: #334155;
   --text: #eef4fb;
-  --muted: #8fa3bc;
+  --muted: #9eb3cc;
   --accent: #38bdf8;
   --red: #ef4444;
   --red-bg: rgba(239, 68, 68, 0.14);
@@ -73,7 +73,7 @@ textarea {
 }
 
 .small-text {
-  font-size: 0.76rem;
+  font-size: 0.8rem;
 }
 
 .app {
@@ -233,9 +233,9 @@ textarea {
 }
 
 .nav-pill.active {
-  color: #e0f2fe;
-  border-color: var(--accent);
-  background: rgba(56, 189, 248, 0.14);
+  color: #f8fafc;
+  border-color: #475569;
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .nav-pill:disabled {
@@ -500,9 +500,10 @@ textarea {
 }
 
 .btn-accent {
-  border-color: rgba(56, 189, 248, 0.7);
-  background: rgba(56, 189, 248, 0.14);
-  color: #e0f2fe;
+  border-color: #3b82f6;
+  background: #2563eb;
+  color: #f8fafc;
+  font-weight: 700;
 }
 
 .fault-form-grid {
