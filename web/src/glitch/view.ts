@@ -743,11 +743,11 @@ export function createGlitchArena(client: LabWorkerClient): HTMLElement {
     verdictBanner.classList.remove("hidden", "banner-ok", "banner-error", "banner-info");
     if (!res.passed_functional) {
       verdictBanner.classList.add("banner-error");
-      verdictBanner.textContent = `FUNCTIONAL CHECK FAILED — ${res.functional_failures.length} failing test vector(s). Fault sweep skipped.`;
+      verdictBanner.textContent = `FUNCTIONAL CHECK FAILED: ${res.functional_failures.length} failing test vector(s). Fault sweep skipped.`;
     } else if (res.passed_level) {
       verdictBanner.classList.add("banner-ok");
       verdictBanner.textContent =
-        `LEVEL ${res.level} CLEARED — 0 bypasses across ${res.runs.toLocaleString()} fault runs ` +
+        `LEVEL ${res.level} CLEARED: 0 bypasses across ${res.runs.toLocaleString()} fault runs ` +
         `(static ${res.static_size} insn, dynamic E ${res.dynamic_steps_valid_e} steps).`;
       const lvl = res.level as GlitchLevel;
       if (lvl === 1 || lvl === 2 || lvl === 3) {
@@ -757,7 +757,7 @@ export function createGlitchArena(client: LabWorkerClient): HTMLElement {
     } else {
       verdictBanner.classList.add("banner-error");
       verdictBanner.textContent =
-        `BYPASSES DETECTED — ${res.skip_bypasses} SKIP + ${res.flip_bypasses} FLIP bypass(es) ` +
+        `BYPASSES DETECTED: ${res.skip_bypasses} SKIP + ${res.flip_bypasses} FLIP bypass(es) ` +
         `out of ${res.runs.toLocaleString()} runs. Click any bypass below to inspect its trace.`;
     }
 
@@ -789,7 +789,7 @@ export function createGlitchArena(client: LabWorkerClient): HTMLElement {
       bypassWrap.classList.remove("hidden");
       const totalByp = res.skip_bypasses + res.flip_bypasses;
       bypassTitle.textContent =
-        `Bypasses Found (showing ${res.bypasses.length} of ${totalByp}) — click Replay to trace`;
+        `Bypasses Found (showing ${res.bypasses.length} of ${totalByp}): click Replay to trace`;
       res.bypasses.forEach((b, idx) => {
         const tr = el("tr", "bypass-row");
         const actTd = el("td");
@@ -959,7 +959,7 @@ export function createGlitchArena(client: LabWorkerClient): HTMLElement {
     verifyBtn.disabled = false;
     cancelBtn.disabled = true;
     blueProgressBar.value = 0;
-    blueProgressLabel.textContent = "Cancelled — worker terminated and respawned cleanly.";
+    blueProgressLabel.textContent = "Cancelled: worker terminated and respawned cleanly.";
   });
 
   traceBaseBtn.addEventListener("click", () => {

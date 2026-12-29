@@ -78,7 +78,7 @@ function formatOp(op: HighOp, markedAcqRel: boolean): string {
 function modelNote(model: MemoryModel): string {
   switch (model) {
     case "SC":
-      return "SC (Sequential Consistency): program order is strictly preserved; no reorderings allowed.";
+      return "SC (Sequential Consistency): program order is preserved; no reorderings allowed.";
     case "TSO":
       return "TSO (x86-like): only store → later load (different address) may reorder; non-sy fences and LDAR/STLR are ignored.";
     case "WEAK":
@@ -236,7 +236,7 @@ export function createBarrierGolf(client: LabWorkerClient): HTMLElement {
       "Costs: dmb.st (+3) orders store→store | dmb.ld (+3) orders load→load/store | " +
         "dmb.sy (+6) full barrier | LDAR acquire (+2) prevents later ops crossing before load | " +
         "STLR release (+2) prevents earlier ops crossing after store | " +
-        "TSO ignores dmb.st, dmb.ld, LDAR, and STLR — only dmb.sy orders store→load. " +
+        "TSO ignores dmb.st, dmb.ld, LDAR, and STLR; only dmb.sy orders store→load. " +
         "Aborted threads (failed REQ) cancel only later ops in program order and drop their registers. " +
         "State cap: 2,000,000 BFS states.",
     ),
@@ -436,7 +436,7 @@ export function createBarrierGolf(client: LabWorkerClient): HTMLElement {
           sel.id = selectId;
           sel.className = "control fence-select mono";
           const options: Array<[string, string]> = [
-            ["", "— no fence (0)"],
+            ["", "(no fence, 0)"],
             ["st", `dmb.st (+${costs.st})`],
             ["ld", `dmb.ld (+${costs.ld})`],
             ["sy", `dmb.sy (+${costs.sy})`],
@@ -584,22 +584,22 @@ export function createBarrierGolf(client: LabWorkerClient): HTMLElement {
     verdictBanner.classList.remove("hidden", "banner-ok", "banner-error", "banner-info");
     if (res.truncated) {
       verdictBanner.classList.add("banner-info");
-      verdictBanner.textContent = `TRUNCATED — Stopped at ${res.states_explored.toLocaleString()} states (limit ${maxStates.toLocaleString()}).`;
+      verdictBanner.textContent = `TRUNCATED: Stopped at ${res.states_explored.toLocaleString()} states (limit ${maxStates.toLocaleString()}).`;
     } else if (res.violated) {
       verdictBanner.classList.add("banner-error");
       const tlen = res.counterexample ? res.counterexample.trace.length : 0;
-      verdictBanner.textContent = `VIOLATED — Forbidden outcome reachable in ${tlen} step(s). Add barriers or LDAR/STLR to forbid it.`;
+      verdictBanner.textContent = `VIOLATED: Forbidden outcome reachable in ${tlen} step(s). Add barriers or LDAR/STLR to forbid it.`;
     } else if (!res.each_thread_can_pass) {
       verdictBanner.classList.add("banner-error");
-      verdictBanner.textContent = "INVALID — Not every thread can pass its REQ guards.";
+      verdictBanner.textContent = "INVALID: Not every thread can pass its REQ guards.";
     } else if (res.cost <= res.par) {
       verdictBanner.classList.add("banner-ok");
-      verdictBanner.textContent = `SAFE — PAR HIT! Cost ${res.cost} <= PAR ${res.par} (${res.states_explored.toLocaleString()} states explored, 0 violations).`;
+      verdictBanner.textContent = `SAFE (PAR HIT): Cost ${res.cost} <= PAR ${res.par} (${res.states_explored.toLocaleString()} states explored, 0 violations).`;
       progress = recordBarrierClear(progress, res.level, res.model, res.cost, res.par);
       renderLevelCards();
     } else {
       verdictBanner.classList.add("banner-info");
-      verdictBanner.textContent = `SAFE — Valid defense at cost ${res.cost} (PAR is ${res.par}). Can you reduce the cost?`;
+      verdictBanner.textContent = `SAFE: Valid defense at cost ${res.cost} (PAR is ${res.par}). Can you reduce the cost?`;
       progress = recordBarrierClear(progress, res.level, res.model, res.cost, res.par);
       renderLevelCards();
     }
@@ -663,7 +663,7 @@ export function createBarrierGolf(client: LabWorkerClient): HTMLElement {
     if (!resp.ok || !resp.data) {
       verdictBanner.classList.remove("hidden", "banner-ok", "banner-info");
       verdictBanner.classList.add("banner-error");
-      verdictBanner.textContent = `ERROR — ${errorToText(resp.error)}`;
+      verdictBanner.textContent = `ERROR: ${errorToText(resp.error)}`;
       renderCounterexample(null);
       reportMeta.textContent = "Error";
       return;
@@ -702,7 +702,7 @@ export function createBarrierGolf(client: LabWorkerClient): HTMLElement {
     running = false;
     client.cancelAll();
     cancelBtn.disabled = true;
-    reportMeta.textContent = "Cancelled — worker terminated and respawned.";
+    reportMeta.textContent = "Cancelled: worker terminated and respawned.";
   });
 
   clearAnnBtn.addEventListener("click", () => {

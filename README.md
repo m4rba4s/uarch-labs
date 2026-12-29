@@ -2,9 +2,9 @@
 
 Zero-backend Rust/WASM security workbench uniting three deterministic microarchitecture and compiler verification labs:
 
-1. **Glitch Arena** — Fault injection (`SKIP` + single-bit `FLIP`) against a 32-bit RISC-V subset boot verifier (Red & Blue modes, 3 levels, 32-bit flip inspector).
-2. **Barrier Golf** — Weak memory ordering (`SC` / `TSO` / `WEAK`), 16 litmus tests, and minimal barrier placement across `MP`, `SB`, `RING`, and `SEQLOCK`.
-3. **JIT Liar** — Differential eBPF-to-T86 JIT bug hunting across 8 mutated lowering rules (`L1`–`L8`), static forward-only rule validation, and a 1.79M-case deterministic corpus.
+1. Glitch Arena: Fault injection (`SKIP` + single-bit `FLIP`) against a 32-bit RISC-V subset boot verifier (Red & Blue modes, 3 levels, 32-bit flip inspector).
+2. Barrier Golf: Weak memory ordering (`SC` / `TSO` / `WEAK`), 16 litmus tests, and minimal barrier placement across `MP`, `SB`, `RING`, and `SEQLOCK`.
+3. JIT Liar: Differential eBPF-to-T86 JIT bug hunting across 8 mutated lowering rules (`L1`–`L8`), static forward-only rule validation, and a 1.79M-case deterministic corpus.
 
 ## Quick Start
 
@@ -55,14 +55,14 @@ All numbers verified against the read-only Python oracles in `reference/` on Lin
 
 ## Repository Layout
 
-- `reference/` — Read-only Python reference oracles (`glitch.py`, `barrier.py`, `litmus.py`, `jit.py`, `jit_rules.json`). **Never modify.**
-- `crates/glitch-core/` — Pure Rust RV32I subset VM & fault verifier (`oracle-programs` gates reference solutions).
-- `crates/barrier-core/` — Pure Rust `SC`/`TSO`/`WEAK` BFS explorer & litmus suite (`oracle-solver` gates `solve_par`).
-- `crates/jit-core/` — Pure Rust eBPF subset interpreter, T86 VM, static forward-only rule verifier (`oracle-solutions` gates mutant witnesses).
-- `crates/wasm/` — Single `wasm-bindgen` JSON envelope entrypoint (no oracle secrets compiled in).
-- `crates/cli/` — Terminal oracle runner, JSONL diff harness endpoints, and benchmarks.
-- `web/` — Zero-framework TypeScript + Vite frontend running WASM inside a dedicated Web Worker.
-- `scripts/` — `build-wasm.sh`, `verify-all.sh`, differential Python↔Rust harnesses, and Node WASM verifiers.
+- `reference/`: Read-only Python reference oracles (`glitch.py`, `barrier.py`, `litmus.py`, `jit.py`, `jit_rules.json`). **Never modify.**
+- `crates/glitch-core/`: Pure Rust RV32I subset VM & fault verifier (`oracle-programs` gates reference solutions).
+- `crates/barrier-core/`: Pure Rust `SC`/`TSO`/`WEAK` BFS explorer & litmus suite (`oracle-solver` gates `solve_par`).
+- `crates/jit-core/`: Pure Rust eBPF subset interpreter, T86 VM, static forward-only rule verifier (`oracle-solutions` gates mutant witnesses).
+- `crates/wasm/`: Single `wasm-bindgen` JSON envelope entrypoint (no oracle secrets compiled in).
+- `crates/cli/`: Terminal oracle runner, JSONL diff harness endpoints, and benchmarks.
+- `web/`: Zero-framework TypeScript + Vite frontend running WASM inside a dedicated Web Worker.
+- `scripts/`: `build-wasm.sh`, `verify-all.sh`, differential Python↔Rust harnesses, and Node WASM verifiers.
 
 ## Security Architecture
 
@@ -75,10 +75,10 @@ All numbers verified against the read-only Python oracles in `reference/` on Lin
 
 ## What It Does Not Do / Known Limitations
 
-- **Educational `WEAK` memory model:** Barrier Golf's `WEAK` semantics is a clean, deterministic teaching model and has **not** been formally cross-checked against `herd7` or full ARMv8/RISC-V axiomatic specifications.
-- **Subset ISAs, not silicon or kernel execution:** Glitch Arena simulates a single-cycle RV32I subset; JIT Liar targets a virtual T86 machine with 35 arithmetic/movsx rules (no control flow, memory loads/stores, or kernel verifier).
-- **Single-fault model only:** Glitch Arena explores single `SKIP` and single-bit `FLIP` faults; multi-fault double-glitching and analog EM/voltage physics are out of scope.
-- **Bounded search:** Barrier Golf stops BFS at `DEFAULT_MAX_STATES`; JIT Liar verifies rules over the fixed 24-value/11-immediate corpus rather than SMT equivalence proofs.
+- Educational `WEAK` memory model: Barrier Golf's `WEAK` semantics is a clean, deterministic teaching model and has **not** been formally cross-checked against `herd7` or full ARMv8/RISC-V axiomatic specifications.
+- Subset ISAs, not silicon or kernel execution: Glitch Arena simulates a single-cycle RV32I subset; JIT Liar targets a virtual T86 machine with 35 arithmetic/movsx rules (no control flow, memory loads/stores, or kernel verifier).
+- Single-fault model only: Glitch Arena explores single `SKIP` and single-bit `FLIP` faults; multi-fault double-glitching and analog EM/voltage physics are out of scope.
+- Bounded search: Barrier Golf stops BFS at `DEFAULT_MAX_STATES`; JIT Liar verifies rules over the fixed 24-value/11-immediate corpus instead of SMT equivalence proofs.
 
 ## License
 

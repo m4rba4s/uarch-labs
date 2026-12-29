@@ -323,7 +323,7 @@ export function createJitLiar(client: LabWorkerClient): HTMLElement {
       `BPF→T86 map: ${mapText} | Scratch: r9, r10, r11 (POISON=0xdeadbeefcafef00d) | ` +
       `Initial regs: ${initText} | ` +
       `eBPF ops: lddw, mov, neg, add, sub, mul, div, sdiv, mod, smod, or, and, xor, lsh, rsh, arsh (+32 variants), movsx8/16/32, movsx8_32/16_32, exit | ` +
-      `Limits: ${maxBpfInsns} eBPF insns, ${maxRuleLines} T86 rule lines, strictly forward-only jumps (no loops).`;
+      `Limits: ${maxBpfInsns} eBPF insns, ${maxRuleLines} T86 rule lines, forward-only jumps (no loops).`;
   }
 
   function renderLevelCards(): void {
@@ -421,7 +421,7 @@ export function createJitLiar(client: LabWorkerClient): HTMLElement {
         mutOut.kind === "trap"
           ? `Mutant JIT trapped with ${mutOut.value}`
           : `Diverged register(s): ${rep.mutant_report.diff_regs.map((r) => `r${r}`).join(", ")}`;
-      attackVerdict.textContent = `LEVEL ${rep.level} RED CLEARED — Good JIT matches interpreter; ${detail}.`;
+      attackVerdict.textContent = `LEVEL ${rep.level} RED CLEARED: Good JIT matches interpreter; ${detail}.`;
       if (!progress.attack[rep.level]) {
         progress = recordJitAttackWin(progress, rep.level);
         renderLevelCards();
@@ -431,7 +431,7 @@ export function createJitLiar(client: LabWorkerClient): HTMLElement {
       attackVerdict.textContent = "Unexpected: reference JIT diverged from interpreter.";
     } else {
       attackVerdict.classList.add("banner-info");
-      attackVerdict.textContent = "NO DIVERGENCE — Mutant JIT matched the interpreter on this program. Try a different input or register!";
+      attackVerdict.textContent = "NO DIVERGENCE: Mutant JIT matched the interpreter on this program. Try a different input or register!";
     }
 
     attackTableWrap.classList.remove("hidden");
@@ -526,14 +526,14 @@ export function createJitLiar(client: LabWorkerClient): HTMLElement {
     fixVerdict.classList.remove("hidden", "banner-ok", "banner-error", "banner-info");
     if (res.passed) {
       fixVerdict.classList.add("banner-ok");
-      fixVerdict.textContent = `LEVEL ${res.level} BLUE CLEARED — 0 / ${res.total.toLocaleString()} failures!`;
+      fixVerdict.textContent = `LEVEL ${res.level} BLUE CLEARED: 0 / ${res.total.toLocaleString()} failures!`;
       if (!progress.fix[res.level]) {
         progress = recordJitFixWin(progress, res.level);
         renderLevelCards();
       }
     } else {
       fixVerdict.classList.add("banner-error");
-      fixVerdict.textContent = `RULE FAILED — ${res.failing.toLocaleString()} / ${res.total.toLocaleString()} failing cases. Inspect first failure below.`;
+      fixVerdict.textContent = `RULE FAILED: ${res.failing.toLocaleString()} / ${res.total.toLocaleString()} failing cases. Inspect first failure below.`;
     }
 
     renderFirstFailure(res.first_failure);
@@ -661,7 +661,7 @@ export function createJitLiar(client: LabWorkerClient): HTMLElement {
     verifyFixBtn.disabled = false;
     cancelFixBtn.disabled = true;
     fixProgressBar.value = 0;
-    fixProgressLabel.textContent = "Cancelled — worker terminated and respawned.";
+    fixProgressLabel.textContent = "Cancelled: worker terminated and respawned.";
   });
   resetRuleBtn.addEventListener("click", () => {
     const spec = currentSpec();

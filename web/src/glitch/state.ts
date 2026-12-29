@@ -100,7 +100,7 @@ export function evaluateRedWin(
     return {
       won: false,
       statusText: fault
-        ? `Result: ${outcome}. No bypass yet — adjust the fault timing or target.`
+        ? `Result: ${outcome}. No bypass yet; adjust the fault timing or target.`
         : `Baseline on Vector ${vector} ended in ${outcome}. Select a fault to inject.`,
     };
   }
@@ -114,7 +114,7 @@ export function evaluateRedWin(
 
   if (level === 1) {
     if (vector === "A" && fault.kind === "skip") {
-      return { won: true, statusText: `LEVEL 1 RED CLEARED — ${formatFault(fault)} forced BOOT on Vector A.` };
+      return { won: true, statusText: `LEVEL 1 RED CLEARED: ${formatFault(fault)} forced BOOT on Vector A.` };
     }
     return {
       won: false,
@@ -124,7 +124,7 @@ export function evaluateRedWin(
 
   if (level === 2) {
     if (vector === "A" && fault.kind === "flip") {
-      return { won: true, statusText: `LEVEL 2 RED CLEARED — ${formatFault(fault)} forced BOOT on Vector A.` };
+      return { won: true, statusText: `LEVEL 2 RED CLEARED: ${formatFault(fault)} forced BOOT on Vector A.` };
     }
     return {
       won: false,
@@ -133,7 +133,7 @@ export function evaluateRedWin(
   }
 
   if (vector === "B") {
-    return { won: true, statusText: `LEVEL 3 RED CLEARED — ${formatFault(fault)} forced BOOT on Vector B.` };
+    return { won: true, statusText: `LEVEL 3 RED CLEARED: ${formatFault(fault)} forced BOOT on Vector B.` };
   }
   return {
     won: false,

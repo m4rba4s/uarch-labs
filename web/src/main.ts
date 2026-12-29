@@ -78,7 +78,7 @@ if (root) {
     el(
       "p",
       "subtitle",
-      "Zero-backend Rust/WASM security workbench — deterministic fault injection, memory ordering, and JIT differential verification.",
+      "Zero-backend Rust/WASM security workbench: deterministic fault injection, memory ordering, and JIT differential verification.",
     ),
   );
 
